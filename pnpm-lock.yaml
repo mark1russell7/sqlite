@@ -180,19 +180,19 @@ importers:
     devDependencies:
       '@mark1russell7/api-report':
         specifier: ^0.5.5
-        version: 0.5.25
+        version: 0.5.26
       '@mark1russell7/boundaries':
         specifier: ^0.3.2
         version: 0.3.3(@swc/core@1.16.22)(dependency-cruiser@18.9.0)
       '@mark1russell7/conventions':
-        specifier: ^0.56.0
-        version: 0.56.0
+        specifier: ^0.57.0
+        version: 0.57.0
       '@mark1russell7/cue':
         specifier: ^2.0.0
         version: 2.1.4
       '@mark1russell7/ste-lint':
-        specifier: ^0.7.0
-        version: 0.7.0
+        specifier: ^0.8.0
+        version: 0.8.0
       '@mark1russell7/template-cli':
         specifier: ^0.1.7
         version: 0.1.13
@@ -537,8 +537,8 @@ packages:
   '@kwsites/file-exists@1.1.1':
     resolution: {integrity: sha512-m9/5YGR18lIwxSFDwfE3oA7bWuq9kdau6ugN4H2rJeyhFQZcG9AgSHkQtSD15a8WvTgfz9aikZMrKPHvbpqFiw==}
 
-  '@mark1russell7/api-report@0.5.25':
-    resolution: {integrity: sha512-CCcG9TD0eIglTCH1BTPYZZGxBWs9MHpjv9C8S5m8u7nvnmcO0+Zu0tspV4K1HCqyNmsuP8MLDVn2ISMJ86uoaQ==}
+  '@mark1russell7/api-report@0.5.26':
+    resolution: {integrity: sha512-PEHMCVg8gfaB8mB+PwMrGXAJnvra4n4m2C9b6EqjI08u4FA0pDh13CanHwXZQAOL3L8LLrCNA9bOR9fJaTvlnA==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -554,12 +554,12 @@ packages:
       dependency-cruiser:
         optional: true
 
-  '@mark1russell7/code-shape@0.0.1':
-    resolution: {integrity: sha512-qunnV1QThYsI0rXeOFRgaXpZFFw+ZLLnIG0jYioql5WiYrqCPe+eROgLn4l/cRegXU3Y1t4OEnUfW6izovteFA==}
-    engines: {node: '>=22.13'}
+  '@mark1russell7/code-shape@0.0.2':
+    resolution: {integrity: sha512-gUZF7TJ4cQRvh4V3jQNSIzRNzMpGcI8u9MdfGbrR7rE7pkiOB+xbM45b3EWwK0YXu2FQpDEHUx/JjIQIMDOIXg==}
+    engines: {node: '>=22'}
 
-  '@mark1russell7/conventions@0.56.0':
-    resolution: {integrity: sha512-GXx6q5GEGo8VmXrSo1vpraLT6Qbed+J9RzW1ezEOWVs/V09g+1oJ+VpwNHXBbri5h8FErg1/pdi3GRSyFMAw6w==}
+  '@mark1russell7/conventions@0.57.0':
+    resolution: {integrity: sha512-fhromWe1teUEXQLmWQzHFh4vDc5GgbrkkOW2J5z9OjmhoP7cZOYWawWnAValNLSHNVcqtO2rZ1WLbZiDQ8uiTg==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -568,8 +568,8 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  '@mark1russell7/files@0.0.7':
-    resolution: {integrity: sha512-Fa848T4nRyQClxX1eAH9rpnJFdxQ2apKsty1wUIg/OYHVIDR2Yw845upYSrafMQbN2DVMS3EFDCTj7C5Ebj2pQ==}
+  '@mark1russell7/files@0.0.8':
+    resolution: {integrity: sha512-buuW544CdVJxxWQUb3fsTC7SxgbxGR9z8yw+KofMWm8x8Rms4bT003bOpk95Ue8wzGvzQfp9vDhuJ/cbzzfaBw==}
     engines: {node: '>=22'}
 
   '@mark1russell7/harness@0.16.27':
@@ -660,8 +660,8 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  '@mark1russell7/ste-lint@0.7.0':
-    resolution: {integrity: sha512-njk8Py1rEAYdm6QCk2XVcKCfPhOmISyUbmR/oE06ymhAXWifCYT0uPQYZN+aQoLlJ5QFdjo08dsXPwjx8twkQQ==}
+  '@mark1russell7/ste-lint@0.8.0':
+    resolution: {integrity: sha512-kjXWhhaOPzXdF8Lo6pc7+yiTfO8J82fNp1vYlPGd6Dn7RL6qlWkUgCOLCBScwJdGI/wbtoFF2ELmUcnZ85qZ1Q==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -2451,26 +2451,26 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@mark1russell7/api-report@0.5.25':
+  '@mark1russell7/api-report@0.5.26':
     dependencies:
-      '@mark1russell7/conventions': 0.56.0
+      '@mark1russell7/conventions': 0.57.0
 
   '@mark1russell7/boundaries@0.3.3(@swc/core@1.16.22)(dependency-cruiser@18.9.0)':
     optionalDependencies:
       '@swc/core': 1.16.22
       dependency-cruiser: 18.9.0
 
-  '@mark1russell7/code-shape@0.0.1': {}
+  '@mark1russell7/code-shape@0.0.2': {}
 
-  '@mark1russell7/conventions@0.56.0':
+  '@mark1russell7/conventions@0.57.0':
     dependencies:
-      '@mark1russell7/code-shape': 0.0.1
+      '@mark1russell7/code-shape': 0.0.2
       '@mark1russell7/text': 0.0.21
       yaml: 2.9.1
 
   '@mark1russell7/cue@2.1.4': {}
 
-  '@mark1russell7/files@0.0.7': {}
+  '@mark1russell7/files@0.0.8': {}
 
   '@mark1russell7/harness@0.16.27(@mark1russell7/rigor-generators@0.2.7)(bare-buffer@3.7.3)(esbuild@0.28.2)(fast-check@4.11.0)(supports-color@7.2.0)(zod@4.6.7)':
     dependencies:
@@ -2541,9 +2541,9 @@ snapshots:
     dependencies:
       '@mark1russell7/rigor-statistics': 0.2.32
 
-  '@mark1russell7/ste-lint@0.7.0':
+  '@mark1russell7/ste-lint@0.8.0':
     dependencies:
-      '@mark1russell7/files': 0.0.7
+      '@mark1russell7/files': 0.0.8
       typescript: 6.0.3
 
   '@mark1russell7/template-cli@0.1.13':
