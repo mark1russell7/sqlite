@@ -1,14 +1,15 @@
-import type { ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { getPriority, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkIntegrityInBackground, checkIntegrityInBackgroundWith, checkIntegrityInChildWith, LOWEST_PRIORITY } from "./background-check.ts";
+import { checkIntegrityInBackground, checkIntegrityInBackgroundWith, checkIntegrityInChildWith, childCommand, LOWEST_PRIORITY, PARENT_WATCH_EVERY } from "./background-check.ts";
 import type { LogRecord } from "./event-log.ts";
 import { openEventLog } from "./event-log-file.ts";
 import { checkIntegrity } from "./recovery.ts";
+import { SQLITE_WARNING } from "./warning.ts";
 
 let folder: string;
 let file: string;
@@ -198,5 +199,54 @@ describe("checkIntegrityInBackground in a child process", () => {
     let started = false;
     await expect(checkIntegrityInChildWith(file, { signal: controller.signal, isolation: "process" }, () => (started = true, undefined))).rejects.toThrow("stop");
     expect(started).toBe(false);
+  });
+});
+
+/** This function tells if a process with the id `pid` is there. */
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+describe("the child of a check after the end of its parent", () => {
+  it("stops itself when its parent is gone, also while the check waits for a lock", { timeout: 20_000 }, async () => {
+    // On Windows, the system stops each child of a parent at its exit, so only Linux and macOS examine the watch.
+    // A file in the rollback journal mode. The exclusive lock of this connection holds the read of the child.
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (x); BEGIN EXCLUSIVE; INSERT INTO t VALUES (1);");
+    try {
+      const command = childCommand({ path: file, sql: "PRAGMA quick_check", busyTimeoutMs: 60_000, warning: SQLITE_WARNING }, 0);
+      // The parent starts the child with the parent watch of its own id, writes the id of the child and ends.
+      const parentScript = [
+        'const { spawn } = require("node:child_process");',
+        "const command = JSON.parse(process.env.TEST_COMMAND);",
+        "const child = spawn(process.execPath, command.args, { env: { ...command.env, SQLITE_CHECK_PARENT: String(process.pid) }, stdio: \"ignore\" });",
+        "setTimeout(() => {",
+        "  process.stdout.write(String(child.pid) + ' ' + (child.exitCode === null && child.signalCode === null ? 'running' : 'ended'));",
+        "  process.exit(0);",
+        "}, 1500);",
+      ].join("\n");
+      const parent = spawn(process.execPath, ["--eval", parentScript], { env: { ...process.env, TEST_COMMAND: JSON.stringify(command) }, stdio: ["ignore", "pipe", "inherit"] });
+      let text = "";
+      parent.stdout.on("data", (chunk: Buffer) => (text += chunk.toString("utf8")));
+      await new Promise((resolve) => parent.once("close", resolve));
+      const [id, state] = text.split(" ");
+      const pid = Number(id);
+      expect(Number.isInteger(pid) && pid > 0).toBe(true);
+      // The child waits for the lock, so it still runs at the end of its parent.
+      expect(state).toBe("running");
+      const end = Date.now() + 5 * PARENT_WATCH_EVERY + 5000;
+      while (isAlive(pid) && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 100));
+      const alive = isAlive(pid);
+      if (alive) process.kill(pid, "SIGKILL");
+      expect(alive).toBe(false);
+    } finally {
+      db.exec("ROLLBACK");
+      db.close();
+    }
   });
 });
