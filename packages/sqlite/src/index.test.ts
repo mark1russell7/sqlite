@@ -5,11 +5,13 @@ describe("the entry", () => {
   it("exports the functions of the package", () => {
     expect(Object.keys(entry).sort()).toEqual([
       "BrokenLogError",
+      "CHECK_ISOLATIONS",
       "ConfineUnavailableError",
       "EVENT_LOG_SCHEMA_VERSION",
       "FOLD_SNAPSHOT_PART",
       "FOLD_SNAPSHOT_SCHEMA_VERSION",
       "IntegrityError",
+      "LOWEST_PRIORITY",
       "SCHEMA_VERSIONS_TABLE",
       "SQLITE_FAULT_ACTIONS",
       "SchemaError",
