@@ -1,10 +1,11 @@
+import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { getPriority, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkIntegrityInBackground, checkIntegrityInBackgroundWith } from "./background-check.ts";
+import { checkIntegrityInBackground, checkIntegrityInBackgroundWith, checkIntegrityInChildWith, LOWEST_PRIORITY } from "./background-check.ts";
 import type { LogRecord } from "./event-log.ts";
 import { openEventLog } from "./event-log-file.ts";
 import { checkIntegrity } from "./recovery.ts";
@@ -142,5 +143,60 @@ describe("checkIntegrityInBackground", () => {
     await expect(check).rejects.toBe(reason);
     await exit;
     expect(worker?.threadId).toBe(-1);
+  });
+});
+
+/** This function gives a promise of the end of a child process. */
+const closeOf = (child: ChildProcess): Promise<void> => new Promise((resolve) => child.once("close", () => resolve()));
+
+describe("checkIntegrityInBackground in a child process", () => {
+  it("gives the same result as the check in a worker, for a good file and for a file with broken pages", async () => {
+    writeLog(file);
+    await expect(checkIntegrityInBackground(file, { quick: true, isolation: "process" })).resolves.toEqual({ ok: true, problems: [] });
+    breakPages(file, ["e40", "e160", "e280"]);
+    for (const quick of [true, false]) {
+      const integrity = await checkIntegrityInBackground(file, { quick, isolation: "process" });
+      expect(integrity.ok).toBe(false);
+      expect(integrity).toEqual(checkHere(file, quick));
+    }
+    await expect(checkIntegrityInBackground(file, { quick: true, limit: 1, isolation: "process" })).resolves.toMatchObject({ problems: [expect.any(String)] });
+  });
+
+  it("gives one problem for a file that is not a database, and rejects a path with no file", async () => {
+    writeFileSync(file, Buffer.alloc(8192, 0x41));
+    await expect(checkIntegrityInBackground(file, { quick: true, isolation: "process" })).resolves.toMatchObject({ ok: false, problems: [expect.any(String)] });
+    await expect(checkIntegrityInBackground(join(folder, "missing.db"), { isolation: "process" })).rejects.toThrow();
+  });
+
+  it("rejects a bad isolation and a bad priority before a start", async () => {
+    await expect(checkIntegrityInBackground(file, { isolation: "fork" as never })).rejects.toThrow(RangeError);
+    await expect(checkIntegrityInBackground(file, { isolation: "process", priority: 20 })).rejects.toThrow(RangeError);
+    await expect(checkIntegrityInBackground(file, { isolation: "process", priority: 1.5 })).rejects.toThrow(RangeError);
+  });
+
+  it("starts the child at the lowest priority, and an abort kills the child at once", async () => {
+    writeLog(file);
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    let child: ChildProcess | undefined;
+    const check = checkIntegrityInChildWith(file, { signal: controller.signal, isolation: "process" }, (started) => {
+      child = started;
+    });
+    expect(child?.pid).toBeDefined();
+    expect(getPriority(child?.pid)).toBe(LOWEST_PRIORITY);
+    const close = closeOf(child as ChildProcess);
+    controller.abort(reason);
+    await expect(check).rejects.toBe(reason);
+    await close;
+    expect(child?.killed).toBe(true);
+  });
+
+  it("starts no child when the signal is aborted before the call", async () => {
+    writeLog(file);
+    const controller = new AbortController();
+    controller.abort(new Error("stop"));
+    let started = false;
+    await expect(checkIntegrityInChildWith(file, { signal: controller.signal, isolation: "process" }, () => (started = true, undefined))).rejects.toThrow("stop");
+    expect(started).toBe(false);
   });
 });
