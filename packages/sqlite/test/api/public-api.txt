@@ -11,6 +11,8 @@ type Appended: build/event-log.d.ts#Appended
 type AutocheckpointDatabase: build/checkpoint.d.ts#AutocheckpointDatabase
 type BackgroundCheckOptions: build/background-check.d.ts#BackgroundCheckOptions
 BrokenLogError: build/event-log.d.ts#BrokenLogError
+CHECK_ISOLATIONS: build/background-check.d.ts#CHECK_ISOLATIONS
+type CheckIsolation: build/background-check.d.ts#CheckIsolation
 type CheckedEventLog: build/checked-log.d.ts#CheckedEventLog
 type CheckedEventLogOptions: build/checked-log.d.ts#CheckedEventLogOptions
 type CheckpointDatabase: build/checkpoint.d.ts#CheckpointDatabase
@@ -37,6 +39,7 @@ type FoldSnapshotFile: build/fold-snapshot-file.d.ts#FoldSnapshotFile
 type Integrity: build/recovery.d.ts#Integrity
 IntegrityError: build/recovery.d.ts#IntegrityError
 type IntegrityOptions: build/recovery.d.ts#IntegrityOptions
+LOWEST_PRIORITY: build/background-check.d.ts#LOWEST_PRIORITY
 type LogEntry: build/event-log.d.ts#LogEntry
 type LogRecord: build/event-log.d.ts#LogRecord
 type MarkLog: build/fold-snapshot.d.ts#MarkLog
@@ -204,9 +207,20 @@ wasmConnection: build/wasm.d.ts#wasmConnection
 
 ### build/background-check.d.ts#BackgroundCheckOptions
 export interface BackgroundCheckOptions extends IntegrityOptions {
+  readonly isolation?: CheckIsolation | undefined;
+  readonly priority?: number | undefined;
   readonly busyTimeoutMs?: number | undefined;
   readonly signal?: AbortSignal | undefined;
 }
+
+### build/background-check.d.ts#CHECK_ISOLATIONS
+export declare const CHECK_ISOLATIONS: readonly ["thread", "process"];
+
+### build/background-check.d.ts#CheckIsolation
+export type CheckIsolation = (typeof CHECK_ISOLATIONS)[number];
+
+### build/background-check.d.ts#LOWEST_PRIORITY
+export declare const LOWEST_PRIORITY = 19;
 
 ### build/background-check.d.ts#checkIntegrityInBackground
 export declare function checkIntegrityInBackground(path: string, options?: BackgroundCheckOptions): Promise<Integrity>;
