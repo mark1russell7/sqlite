@@ -191,8 +191,8 @@ importers:
         specifier: ^2.0.0
         version: 2.1.4
       '@mark1russell7/ste-lint':
-        specifier: ^0.8.0
-        version: 0.8.0
+        specifier: ^0.9.0
+        version: 0.9.0
       '@mark1russell7/template-cli':
         specifier: ^0.1.7
         version: 0.1.13
@@ -222,7 +222,7 @@ importers:
         version: 2.1.4
       '@mark1russell7/site-pages':
         specifier: ^0.8.0
-        version: 0.8.8
+        version: 0.8.10
       '@mark1russell7/sqlite':
         specifier: workspace:*
         version: link:../sqlite
@@ -568,8 +568,8 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  '@mark1russell7/files@0.0.8':
-    resolution: {integrity: sha512-buuW544CdVJxxWQUb3fsTC7SxgbxGR9z8yw+KofMWm8x8Rms4bT003bOpk95Ue8wzGvzQfp9vDhuJ/cbzzfaBw==}
+  '@mark1russell7/files@0.0.9':
+    resolution: {integrity: sha512-oW5FtKnNhK9DrpraHSkeFr2XQkGFOihc2smAkoyrFbee8gJUgObmv6DxYSvq1fn8HRjFrbBQl710PrUWLdyojQ==}
     engines: {node: '>=22'}
 
   '@mark1russell7/harness@0.16.27':
@@ -655,13 +655,13 @@ packages:
       ltx:
         optional: true
 
-  '@mark1russell7/site-pages@0.8.8':
-    resolution: {integrity: sha512-08GVIxJmzOmcPoq6dw9q1xR3tB3VRh0fzyJGyFGeMJqQlyWQLQOp2GWmoskCSEekXsrTkxrGTWuZGQ1JgQg02Q==}
+  '@mark1russell7/site-pages@0.8.10':
+    resolution: {integrity: sha512-FWY5x3byJCL6JzvgWNtBfrIl0cYtGL0AszJeZ3FRGu4s9djx34+sHe6kjsdmYZ/6rdJugrUHVNhMoFhISPOKvQ==}
     engines: {node: '>=22'}
     hasBin: true
 
-  '@mark1russell7/ste-lint@0.8.0':
-    resolution: {integrity: sha512-kjXWhhaOPzXdF8Lo6pc7+yiTfO8J82fNp1vYlPGd6Dn7RL6qlWkUgCOLCBScwJdGI/wbtoFF2ELmUcnZ85qZ1Q==}
+  '@mark1russell7/ste-lint@0.9.0':
+    resolution: {integrity: sha512-6ramsnvDmNTcfxOkmUCLb831Of46huDqH8z33Rk1mhiaWaBP9AE5/U0W+8Os0ozuY5RybKzEIjb5ouxvlyEHyg==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -2470,7 +2470,7 @@ snapshots:
 
   '@mark1russell7/cue@2.1.4': {}
 
-  '@mark1russell7/files@0.0.8': {}
+  '@mark1russell7/files@0.0.9': {}
 
   '@mark1russell7/harness@0.16.27(@mark1russell7/rigor-generators@0.2.7)(bare-buffer@3.7.3)(esbuild@0.28.2)(fast-check@4.11.0)(supports-color@7.2.0)(zod@4.6.7)':
     dependencies:
@@ -2537,13 +2537,13 @@ snapshots:
       '@mark1russell7/rigor-generators': 0.2.7
       fast-check: 4.11.0
 
-  '@mark1russell7/site-pages@0.8.8':
+  '@mark1russell7/site-pages@0.8.10':
     dependencies:
       '@mark1russell7/rigor-statistics': 0.2.32
 
-  '@mark1russell7/ste-lint@0.8.0':
+  '@mark1russell7/ste-lint@0.9.0':
     dependencies:
-      '@mark1russell7/files': 0.0.8
+      '@mark1russell7/files': 0.0.9
       typescript: 6.0.3
 
   '@mark1russell7/template-cli@0.1.13':
