@@ -42,8 +42,8 @@ type WorkerResult =
   | { readonly kind: "lines"; readonly lines: readonly string[] }
   | { readonly kind: "error"; readonly message: string; readonly code: unknown; readonly errcode: unknown; readonly errstr: unknown };
 
-/** The data that the worker gets. */
-interface WorkerInput {
+/** The data that the worker or the child gets. */
+export interface WorkerInput {
   readonly path: string;
   readonly sql: string;
   readonly busyTimeoutMs: number;
@@ -91,10 +91,46 @@ ${CHECK_BODY}`;
 /** The name of the environment variable that gives the input of the check to the child, as JSON. */
 const CHILD_INPUT = "SQLITE_CHECK_INPUT";
 
-/** The script of the child. It writes the result as one JSON text to its standard output. */
-const CHILD_SCRIPT = `const input = JSON.parse(process.env.${CHILD_INPUT});
+/** The time in milliseconds between two looks of the child at its parent. */
+export const PARENT_WATCH_EVERY = 1000;
+
+/**
+ * The script of the watch thread of the child. The thread operates while the main thread of the child is in the pragma.
+()=>" * When the parent is gone, the thread stops the whole child. On Linux, the stop of a parent by a signal does not\n * stop its child. With no watch, that child continues its read of the whole file."
+ */
+const PARENT_WATCH = `const parent = Number(process.env.SQLITE_CHECK_PARENT);
+setInterval(() => {
+  let alive = process.ppid === parent;
+  if (alive) {
+    try {
+      process.kill(parent, 0);
+    } catch (error) {
+      alive = error.code === "EPERM";
+    }
+  }
+  if (!alive) process.kill(process.pid, "SIGKILL");
+}, ${String(PARENT_WATCH_EVERY)});`;
+
+/** The script of the child. It starts the watch of its parent, and writes the result as one JSON text to its standard output. */
+const CHILD_SCRIPT = `import { Worker } from "node:worker_threads";
+new Worker(${JSON.stringify(PARENT_WATCH)}, { eval: true }).unref();
+const input = JSON.parse(process.env.${CHILD_INPUT});
 const send = (result) => process.stdout.write(JSON.stringify(result));
 ${CHECK_BODY}`;
+
+/** The command of the child of a check: the arguments of `node` and the environment. */
+export interface ChildCommand {
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+/** This function gives the command of the child of a check, for the process with the id `parent`. */
+export function childCommand(input: WorkerInput, parent: number): ChildCommand {
+  return {
+    args: ["--input-type=module", "--eval", CHILD_SCRIPT],
+    env: { ...process.env, [CHILD_INPUT]: JSON.stringify(input), SQLITE_CHECK_PARENT: String(parent) },
+  };
+}
 
 /** The `data:` URL of the script of the worker. */
 const WORKER_URL = new URL(`data:text/javascript,${encodeURIComponent(WORKER_SCRIPT)}`);
@@ -111,6 +147,7 @@ const WORKER_URL = new URL(`data:text/javascript,${encodeURIComponent(WORKER_SCR
  * - An abort stops the worker. SQLite does not stop in the middle of a pragma, so the thread ends at the end of
  *   the pragma. Until then, an exit of the process waits for the thread.
  * - With the isolation `process`, an abort stops the child at once. The system then frees the read locks of the child.
+ *   When the caller is gone, also after a stop by a signal, the child stops itself in `PARENT_WATCH_EVERY` or a little more.
  *   The child has the nice value `priority`, so it takes the processor only when the caller does not.
  *
  * @param path - The path of the database file. A database with no file has no path for the worker.
@@ -189,8 +226,9 @@ export function checkIntegrityInChildWith(path: string, options: BackgroundCheck
     const { signal } = options;
     signal?.throwIfAborted();
 
-    const child = spawn(process.execPath, ["--input-type=module", "--eval", CHILD_SCRIPT], {
-      env: { ...process.env, [CHILD_INPUT]: JSON.stringify(input) },
+    const command = childCommand(input, process.pid);
+    const child = spawn(process.execPath, command.args, {
+      env: command.env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
