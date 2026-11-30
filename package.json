@@ -22,6 +22,7 @@
     "bareErrors": "fail"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "@mark1russell7/api-report": "^0.5.5",
     "@mark1russell7/boundaries": "^0.3.2",
     "@mark1russell7/conventions": "^0.57.0",
