@@ -185,11 +185,11 @@ importers:
         specifier: ^0.5.5
         version: 0.5.28
       '@mark1russell7/boundaries':
-        specifier: ^0.3.2
-        version: 0.3.3(@swc/core@1.16.22)(dependency-cruiser@18.9.0)
+        specifier: ^0.4.0
+        version: 0.4.0(@swc/core@1.16.22)(dependency-cruiser@18.9.0)
       '@mark1russell7/conventions':
         specifier: ^0.59.0
-        version: 0.59.0
+        version: 0.59.1
       '@mark1russell7/cue':
         specifier: ^2.0.0
         version: 2.1.5
@@ -198,7 +198,7 @@ importers:
         version: 0.9.0
       '@mark1russell7/template-cli':
         specifier: ^0.1.7
-        version: 0.1.13
+        version: 0.1.14
       '@swc/core':
         specifier: ^1.15.0
         version: 1.16.22
@@ -609,8 +609,8 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  '@mark1russell7/boundaries@0.3.3':
-    resolution: {integrity: sha512-TzPoketlyE5OaabEtkPdtmjN6YHciqdOgrT57QixpEAS3riBMcNowsVYmDQUDAgXjGjtRK0Fe3qDWLNUFqLlaw==}
+  '@mark1russell7/boundaries@0.4.0':
+    resolution: {integrity: sha512-DWWmDVLJle+Yp4SeuY4xMBDXcMo7vBBMUjR7u3idApHmgY73Yw7I3GByPBxw+w6HHPcqcpl/tlrFgunJktEBVw==}
     engines: {node: '>=22'}
     peerDependencies:
       '@swc/core': ^1.10.0
@@ -625,8 +625,8 @@ packages:
     resolution: {integrity: sha512-gUZF7TJ4cQRvh4V3jQNSIzRNzMpGcI8u9MdfGbrR7rE7pkiOB+xbM45b3EWwK0YXu2FQpDEHUx/JjIQIMDOIXg==}
     engines: {node: '>=22'}
 
-  '@mark1russell7/conventions@0.59.0':
-    resolution: {integrity: sha512-LYn7CDE8P0mMyrc+sx1gnTiHKEdOCLcSrQ7YjfILhaltlZeZflDCazjgX2y9WrtruftRK3EUdqtfNgbJCN/uoQ==}
+  '@mark1russell7/conventions@0.59.1':
+    resolution: {integrity: sha512-iNNpqyQ8+53S7ojHRAqxJxPC+WFiKNG1t5Rdq2b+LnFwJ9ZkFR/5+OTaAnsEXB3mdf2x3q28wnZeZLzCGy67+A==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -732,8 +732,8 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  '@mark1russell7/template-cli@0.1.13':
-    resolution: {integrity: sha512-NrJXTHNj4Pixaxdg+uqsT0bYHg/kV99bsztQgwX2jraoS9lTZnO8YP3OQC6DOQTaEM3GOxSyHMyoap5SbA+FjA==}
+  '@mark1russell7/template-cli@0.1.14':
+    resolution: {integrity: sha512-IPmnbXKn8BWF3wPZx/qTModz5+HRdZ7On1WxePUBcsi2xbyvxlX/u9JDOUKZshz0nkzOTSWu0w7tLmER1wioEA==}
     engines: {node: '>=22.12'}
     hasBin: true
 
@@ -2532,16 +2532,16 @@ snapshots:
 
   '@mark1russell7/api-report@0.5.28':
     dependencies:
-      '@mark1russell7/conventions': 0.59.0
+      '@mark1russell7/conventions': 0.59.1
 
-  '@mark1russell7/boundaries@0.3.3(@swc/core@1.16.22)(dependency-cruiser@18.9.0)':
+  '@mark1russell7/boundaries@0.4.0(@swc/core@1.16.22)(dependency-cruiser@18.9.0)':
     optionalDependencies:
       '@swc/core': 1.16.22
       dependency-cruiser: 18.9.0
 
   '@mark1russell7/code-shape@0.0.2': {}
 
-  '@mark1russell7/conventions@0.59.0':
+  '@mark1russell7/conventions@0.59.1':
     dependencies:
       '@mark1russell7/code-shape': 0.0.2
       '@mark1russell7/text': 0.0.28
@@ -2625,7 +2625,7 @@ snapshots:
       '@mark1russell7/files': 0.0.9
       typescript: 6.0.3
 
-  '@mark1russell7/template-cli@0.1.13':
+  '@mark1russell7/template-cli@0.1.14':
     dependencies:
       '@clack/prompts': 1.9.0
 
