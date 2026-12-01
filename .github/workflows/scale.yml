@@ -53,7 +53,7 @@ jobs:
       match: ${{ steps.changes.outputs.match }}
     steps:
       - id: changes
-        uses: mark1russell7/template/.github/actions/changes@4605cac4db7763867688c1461973008a85002fa6 # main
+        uses: mark1russell7/template/.github/actions/changes@a9f18e4c332e19635d21f1fa3c0e4fd38ea6bd94 # main
         with:
           # A change of the source can change a growth, so it starts the bench too
           paths: |
@@ -183,6 +183,6 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: mark1russell7/template/.github/actions/gate-summary@4605cac4db7763867688c1461973008a85002fa6 # main
+      - uses: mark1russell7/template/.github/actions/gate-summary@a9f18e4c332e19635d21f1fa3c0e4fd38ea6bd94 # main
         with:
           needs: ${{ toJSON(needs) }}
