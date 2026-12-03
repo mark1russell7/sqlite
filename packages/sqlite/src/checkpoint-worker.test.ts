@@ -1,0 +1,192 @@
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Checkpointed } from "./checkpoint.ts";
+import { setAutocheckpoint } from "./checkpoint.ts";
+import {
+  checkpointRound,
+  checkpointSource,
+  startCheckpointWorker,
+  type CheckpointData,
+  type CheckpointNote,
+  type CheckpointPorts,
+  type CheckpointState,
+} from "./checkpoint-worker.ts";
+import { openDatabase } from "./database.ts";
+import { openFoldSnapshot } from "./fold-snapshot-file.ts";
+
+const folders: string[] = [];
+afterEach(() => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+});
+
+function folder(): string {
+  const path = mkdtempSync(join(tmpdir(), "sqlite-checkpoint-"));
+  folders.push(path);
+  return path;
+}
+
+const DATA: CheckpointData = { files: ["/data/main.sqlite", "/data/readings.sqlite"], folders: ["/data/snapshots"], everyMs: 5000, behindPages: 100, slowMs: 1000 };
+const CLEAN: Checkpointed = { busy: false, log: 0, checkpointed: 0 };
+
+// The ports of one round with a script of results. Each checkpoint takes `ms` on the fake clock.
+function ports(results: Map<string, Checkpointed | Error>, wal: Set<string>, ms = 10): CheckpointPorts & { readonly notes: CheckpointNote[]; readonly done: string[] } {
+  let now = 0;
+  const notes: CheckpointNote[] = [];
+  const done: string[] = [];
+  return {
+    notes,
+    done,
+    checkpoint: (path) => {
+      done.push(path);
+      now += ms;
+      const result = results.get(path) ?? CLEAN;
+      if (result instanceof Error) throw result;
+      return result;
+    },
+    exists: (path) => wal.has(path),
+    list: () => ["a.sqlite", "a.sqlite-wal", "b.sqlite", "notes.txt"],
+    now: () => now,
+    note: (note) => notes.push(note),
+  };
+}
+
+describe("the round of checkpoints", () => {
+  it("checkpoints each file with a WAL file, also each database file of a folder", () => {
+    const round = ports(new Map(), new Set(["/data/main.sqlite-wal", "/data/snapshots/a.sqlite-wal"]));
+    checkpointRound(DATA, round, { behind: new Set(), faults: new Map() });
+    // A file with no WAL file gets no checkpoint, thus the worker makes no file that a store removed.
+    expect(round.done).toEqual(["/data/main.sqlite", "/data/snapshots/a.sqlite"]);
+    expect(round.notes).toEqual([]);
+  });
+
+  it("gives a note when a WAL file becomes large, when it is small again, and for a new fault", () => {
+    const results = new Map<string, Checkpointed | Error>([
+      ["/data/main.sqlite", { busy: false, log: 150, checkpointed: 20 }],
+      ["/data/readings.sqlite", new Error("disk I/O error")],
+    ]);
+    const state: CheckpointState = { behind: new Set(), faults: new Map() };
+    const round = ports(results, new Set(["/data/main.sqlite-wal", "/data/readings.sqlite-wal"]));
+    checkpointRound(DATA, round, state);
+    checkpointRound(DATA, round, state);
+    // Each note comes at a change only.
+    expect(round.notes).toEqual([
+      { kind: "behind", file: "main.sqlite", pages: 150, checkpointed: 20 },
+      { kind: "fault", file: "readings.sqlite", message: "disk I/O error" },
+    ]);
+    results.set("/data/main.sqlite", { busy: false, log: 10, checkpointed: 10 });
+    results.set("/data/readings.sqlite", CLEAN);
+    checkpointRound(DATA, round, state);
+    expect(round.notes.slice(2)).toEqual([{ kind: "caught-up", file: "main.sqlite", pages: 10 }]);
+    expect(state.faults.size).toBe(0);
+  });
+
+  it("gives a note for a slow checkpoint, and a folder that is not there has no file", () => {
+    const round = { ...ports(new Map(), new Set(["/data/main.sqlite-wal"]), 2500), list: (): never => { throw new Error("ENOENT"); } };
+    checkpointRound(DATA, round, { behind: new Set(), faults: new Map() });
+    expect(round.notes).toEqual([{ kind: "slow", file: "main.sqlite", ms: 2500 }]);
+  });
+});
+
+describe("the worker of checkpoints", () => {
+  it("has a source that names the functions of this build, and the filter of the warning", () => {
+    const source = checkpointSource();
+    expect(source).toContain(`${checkpointRound.name}(data, ports, state)`);
+    expect(source).toContain('await import("node:sqlite")');
+    expect(source.indexOf("process.emitWarning =")).toBeLessThan(source.indexOf('import("node:sqlite")'));
+  });
+
+  it("refuses a limit that is not a whole number of 1 or more", () => {
+    expect(() => startCheckpointWorker({ files: [], everyMs: 0, onNote: () => undefined })).toThrow(RangeError);
+    expect(() => startCheckpointWorker({ files: [], slowMs: 1.5, onNote: () => undefined })).toThrow("slowMs");
+  });
+
+  it("checkpoints a WAL file that the writes of the main connection grow, and its stop ends it", async () => {
+    const path = join(folder(), "store.sqlite");
+    const db = openDatabase(path, { wal: true, synchronous: "NORMAL" });
+    try {
+      setAutocheckpoint(db, 0);
+      db.exec("CREATE TABLE rows (n INTEGER PRIMARY KEY, body TEXT NOT NULL)");
+      const insert = db.prepare("INSERT INTO rows (body) VALUES (?)");
+      for (let n = 0; n < 200; n += 1) insert.run("x".repeat(1000));
+      // With no automatic checkpoint, the pages are in the WAL file only.
+      const before = statSync(path).size;
+      expect(statSync(`${path}-wal`).size).toBeGreaterThan(100_000);
+      const notes: CheckpointNote[] = [];
+      const ends: unknown[] = [];
+      const worker = startCheckpointWorker({ files: [path], everyMs: 20, onNote: (note) => notes.push(note), onEnd: (error) => ends.push(error) });
+      await worker.ready;
+      // The checkpoint of the worker copies the pages into the database file.
+      await vi.waitFor(() => expect(statSync(path).size).toBeGreaterThan(before + 100_000), { timeout: 10_000, interval: 20 });
+      await worker.stop();
+      // After the stop, no checkpoint comes: the new pages stay in the WAL file.
+      const stopped = statSync(path).size;
+      for (let n = 0; n < 200; n += 1) insert.run("y".repeat(1000));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(statSync(path).size).toBe(stopped);
+      // A stop is not an end with a fault, and a second stop gives the same promise.
+      expect(ends).toEqual([]);
+      expect(worker.stop()).toBe(worker.stop());
+      expect(notes).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("the checkpoint of a snapshot file", () => {
+  const KEY = { version: 1, key: "k" };
+  const MARK = { seq: 1, id: "e-a" };
+  const rows = Array.from({ length: 400 }, (_, n) => ({ part: `p${String(n)}`, value: "v".repeat(2000) }));
+
+  it("leaves the checkpoints of a write in chunks to a different thread when its automatic checkpoint is off", async () => {
+    const path = join(folder(), "snapshot.sqlite");
+    const store = openFoldSnapshot(path, { wal: true });
+    try {
+      store.setAutocheckpoint(0);
+      await store.writeInChunks(KEY, MARK, rows, { rows: 50 });
+      // With no checkpoint after each transaction, the WAL file keeps the pages of each of the 800 KB.
+      expect(statSync(`${path}-wal`).size).toBeGreaterThan(800_000);
+      // The member `checkpoint` copies them, and `TRUNCATE` makes the WAL file empty.
+      expect(store.checkpoint("TRUNCATE").busy).toBe(false);
+      expect(statSync(`${path}-wal`).size).toBe(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("does a checkpoint after each transaction with the default, and with the option checkpoint true when it is off", async () => {
+    const path = join(folder(), "snapshot.sqlite");
+    const store = openFoldSnapshot(path, { wal: true, autocheckpointPages: 0 });
+    try {
+      let largest = 0;
+      const pause = (): Promise<void> => {
+        largest = Math.max(largest, statSync(`${path}-wal`).size);
+        return Promise.resolve();
+      };
+      await store.writeInChunks(KEY, MARK, rows, { rows: 50, pause, checkpoint: true });
+      expect(largest).toBeLessThan(400_000);
+      // The option of the open is the start value of the member: a write with no option leaves the checkpoints too.
+      store.checkpoint("TRUNCATE");
+      await store.writeInChunks(KEY, { seq: 2, id: "e-b" }, rows, { rows: 50 });
+      expect(statSync(`${path}-wal`).size).toBeGreaterThan(800_000);
+      store.setAutocheckpoint(1000);
+      store.checkpoint("TRUNCATE");
+      largest = 0;
+      await store.writeInChunks(KEY, { seq: 3, id: "e-c" }, rows, { rows: 50, pause });
+      expect(largest).toBeLessThan(400_000);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("refuses a bad count of pages", () => {
+    const store = openFoldSnapshot(":memory:");
+    try {
+      expect(() => store.setAutocheckpoint(-1)).toThrow(RangeError);
+    } finally {
+      store.close();
+    }
+  });
+});
