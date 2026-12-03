@@ -183,13 +183,13 @@ importers:
         version: 3.1.0
       '@mark1russell7/api-report':
         specifier: ^0.5.5
-        version: 0.5.30
+        version: 0.5.31
       '@mark1russell7/boundaries':
         specifier: ^0.4.0
         version: 0.4.0(@swc/core@1.16.22)(dependency-cruiser@18.9.0)
       '@mark1russell7/conventions':
-        specifier: ^0.61.1
-        version: 0.61.1
+        specifier: ^0.62.3
+        version: 0.62.3
       '@mark1russell7/cue':
         specifier: ^2.0.0
         version: 2.1.5
@@ -225,7 +225,7 @@ importers:
         version: 2.1.5
       '@mark1russell7/site-pages':
         specifier: ^0.8.0
-        version: 0.8.13
+        version: 0.8.14
       '@mark1russell7/sqlite':
         specifier: workspace:*
         version: link:../sqlite
@@ -604,8 +604,8 @@ packages:
     resolution: {integrity: sha512-6QEf6yqFbETdwGITKq57aYoPfX/3K8XFNwsAlx0C1M7o8cb79sv1M3w+tWuWvIcSbNqrLF7OD7YpZMVVz335hQ==}
     engines: {node: '>=20.0.0'}
 
-  '@mark1russell7/api-report@0.5.30':
-    resolution: {integrity: sha512-Mn6D3ejvs1PUp/JHCTElssKHDCbWJpUtBG353dr42r11BK/qTu2S2OhXNjY8DuEnDxWxa0kmvIF763d4twBpSQ==}
+  '@mark1russell7/api-report@0.5.31':
+    resolution: {integrity: sha512-0PA+Hv3y+N72l+cc1o4iuw4onL7jNd6XPEgj3pZLQDzrAW6aP/9IHEdEiky4X3OojRQLizAl6T/bZpizffBzRQ==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -625,8 +625,8 @@ packages:
     resolution: {integrity: sha512-gUZF7TJ4cQRvh4V3jQNSIzRNzMpGcI8u9MdfGbrR7rE7pkiOB+xbM45b3EWwK0YXu2FQpDEHUx/JjIQIMDOIXg==}
     engines: {node: '>=22'}
 
-  '@mark1russell7/conventions@0.61.1':
-    resolution: {integrity: sha512-B8W9qFzJ3xHmTgpEwwI05AHahZirJFZ9ey78mED4Wvl3EuV49z9u6r/HiVXUdyD6pd+4HdCQZwtA0Ym3orkgwA==}
+  '@mark1russell7/conventions@0.62.3':
+    resolution: {integrity: sha512-DAC+cWqZ3PEOQnCLEEjSvWNV9bNJgg/2ZUreYPOpf5ar9kZxAIuQNVZRAHXHuqdmBUYpBDlqnfY1qBOXkgEVWg==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -722,8 +722,8 @@ packages:
       ltx:
         optional: true
 
-  '@mark1russell7/site-pages@0.8.13':
-    resolution: {integrity: sha512-QGIaOFO6IdNde2X8/2FH4YAIwQLXqwqDkxxYGCMUdAIChjlFYoSdAyJuyO3L2C/v+hrLYqxrKo/CP324PdtY/Q==}
+  '@mark1russell7/site-pages@0.8.14':
+    resolution: {integrity: sha512-anPTKTWBR/jkgwkZnXGSEPkMyy+fEzKnridy4ztaRR4M2TOdFmpC35VZc4xQSVbVuFSjztDCkpt9HE7ltoevNw==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -741,8 +741,8 @@ packages:
     resolution: {integrity: sha512-8Tu7DTTpfmpXIy0F2JCyOW1RD91X7tm38c5xiqz3cLdmEkUQViH/06kTBLj+hrzuQPMBGVyxd7snqVG6EpNLdQ==}
     engines: {node: '>=22.12'}
 
-  '@mark1russell7/text@0.0.29':
-    resolution: {integrity: sha512-LM1uVuIOSrGd2oOOJ2gOMHNX5DbLc7PRqyH5eT93Na26thdNyTb7nQ3RhB6N0WuhcdmFDvlMGF2rDWQ/3uLowg==}
+  '@mark1russell7/text@0.0.30':
+    resolution: {integrity: sha512-QGryxFTutzBexpnOS/rZFs0fDpTH3XB+Vv+DbN6p87ftvnfNU4NZ/SPY0FXKUYRnoXtvq1mxgYiaCZ7faQaJgA==}
     engines: {node: '>=22.12'}
 
   '@oxc-project/types@0.160.0':
@@ -2530,9 +2530,9 @@ snapshots:
       tinyglobby: 0.2.17
       yaml: 2.9.1
 
-  '@mark1russell7/api-report@0.5.30':
+  '@mark1russell7/api-report@0.5.31':
     dependencies:
-      '@mark1russell7/conventions': 0.61.1
+      '@mark1russell7/conventions': 0.62.3
 
   '@mark1russell7/boundaries@0.4.0(@swc/core@1.16.22)(dependency-cruiser@18.9.0)':
     optionalDependencies:
@@ -2541,10 +2541,10 @@ snapshots:
 
   '@mark1russell7/code-shape@0.0.2': {}
 
-  '@mark1russell7/conventions@0.61.1':
+  '@mark1russell7/conventions@0.62.3':
     dependencies:
       '@mark1russell7/code-shape': 0.0.2
-      '@mark1russell7/text': 0.0.29
+      '@mark1russell7/text': 0.0.30
       yaml: 2.9.1
 
   '@mark1russell7/cue@2.1.5': {}
@@ -2616,7 +2616,7 @@ snapshots:
       '@mark1russell7/rigor-generators': 0.2.9
       fast-check: 4.11.0
 
-  '@mark1russell7/site-pages@0.8.13':
+  '@mark1russell7/site-pages@0.8.14':
     dependencies:
       '@mark1russell7/rigor-statistics': 0.2.37
 
@@ -2631,7 +2631,7 @@ snapshots:
 
   '@mark1russell7/text@0.0.13': {}
 
-  '@mark1russell7/text@0.0.29': {}
+  '@mark1russell7/text@0.0.30': {}
 
   '@oxc-project/types@0.160.0': {}
 
