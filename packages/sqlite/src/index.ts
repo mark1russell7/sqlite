@@ -88,6 +88,20 @@ export {
   type UncheckedEventLogOptions,
 } from "./checked-log.ts";
 export { CHECK_ISOLATIONS, checkIntegrityInBackground, LOWEST_PRIORITY, type BackgroundCheckOptions, type CheckIsolation } from "./background-check.ts";
+export {
+  CHECKPOINT_EVERY_MS,
+  checkpointRound,
+  DEFAULT_AUTOCHECKPOINT_PAGES,
+  SLOW_CHECKPOINT_MS,
+  startCheckpointWorker,
+  WAL_BEHIND_PAGES,
+  type CheckpointData,
+  type CheckpointNote,
+  type CheckpointPorts,
+  type CheckpointState,
+  type CheckpointWorker,
+  type CheckpointWorkerOptions,
+} from "./checkpoint-worker.ts";
 export { SQLITE_FAULT_ACTIONS, sqliteFault, type SqliteFault, type SqliteFaultAction, type SqliteFaultKind } from "./faults.ts";
 
 /**

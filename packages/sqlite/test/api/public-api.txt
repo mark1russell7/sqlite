@@ -11,18 +11,26 @@ type Appended: build/event-log.d.ts#Appended
 type AutocheckpointDatabase: build/checkpoint.d.ts#AutocheckpointDatabase
 type BackgroundCheckOptions: build/background-check.d.ts#BackgroundCheckOptions
 BrokenLogError: build/event-log.d.ts#BrokenLogError
+CHECKPOINT_EVERY_MS: build/checkpoint-worker.d.ts#CHECKPOINT_EVERY_MS
 CHECK_ISOLATIONS: build/background-check.d.ts#CHECK_ISOLATIONS
 type CheckIsolation: build/background-check.d.ts#CheckIsolation
 type CheckedEventLog: build/checked-log.d.ts#CheckedEventLog
 type CheckedEventLogOptions: build/checked-log.d.ts#CheckedEventLogOptions
+type CheckpointData: build/checkpoint-worker.d.ts#CheckpointData
 type CheckpointDatabase: build/checkpoint.d.ts#CheckpointDatabase
 type CheckpointMode: build/checkpoint.d.ts#CheckpointMode
+type CheckpointNote: build/checkpoint-worker.d.ts#CheckpointNote
+type CheckpointPorts: build/checkpoint-worker.d.ts#CheckpointPorts
+type CheckpointState: build/checkpoint-worker.d.ts#CheckpointState
+type CheckpointWorker: build/checkpoint-worker.d.ts#CheckpointWorker
+type CheckpointWorkerOptions: build/checkpoint-worker.d.ts#CheckpointWorkerOptions
 type Checkpointed: build/checkpoint.d.ts#Checkpointed
 type ChunkOptions: build/fold-snapshot.d.ts#ChunkOptions
 type ClearOptions: build/clear.d.ts#ClearOptions
 type ColumnDefinitions: build/migrate.d.ts#ColumnDefinitions
 type ConfinableDatabase: build/confine.d.ts#ConfinableDatabase
 ConfineUnavailableError: build/confine.d.ts#ConfineUnavailableError
+DEFAULT_AUTOCHECKPOINT_PAGES: build/checkpoint-worker.d.ts#DEFAULT_AUTOCHECKPOINT_PAGES
 EVENT_LOG_SCHEMA_VERSION: build/event-log.d.ts#EVENT_LOG_SCHEMA_VERSION
 type Equal: build/event-log.d.ts#Equal
 type EventLog: build/event-log.d.ts#EventLog
@@ -60,6 +68,7 @@ type Recovered: build/recovery.d.ts#Recovered
 type RecoveryCause: build/checked-log.d.ts#RecoveryCause
 type RecoveryEntry: build/checked-log.d.ts#RecoveryEntry
 SCHEMA_VERSIONS_TABLE: build/migrate.d.ts#SCHEMA_VERSIONS_TABLE
+SLOW_CHECKPOINT_MS: build/checkpoint-worker.d.ts#SLOW_CHECKPOINT_MS
 SQLITE_FAULT_ACTIONS: build/faults.d.ts#SQLITE_FAULT_ACTIONS
 type SalvageCounts: build/checked-log.d.ts#SalvageCounts
 type SalvageOptions: build/recovery.d.ts#SalvageOptions
@@ -88,6 +97,7 @@ type TransactionDatabase: build/transaction.d.ts#TransactionDatabase
 type TransactionOptions: build/transaction.d.ts#TransactionOptions
 type UncheckedEventLog: build/checked-log.d.ts#UncheckedEventLog
 type UncheckedEventLogOptions: build/checked-log.d.ts#UncheckedEventLogOptions
+WAL_BEHIND_PAGES: build/checkpoint-worker.d.ts#WAL_BEHIND_PAGES
 type WalMode: build/database.d.ts#WalMode
 type WasmConnection: build/wasm.d.ts#WasmConnection
 type WasmDatabase: build/wasm.d.ts#WasmDatabase
@@ -97,6 +107,7 @@ addMissingColumns: build/migrate.d.ts#addMissingColumns
 checkIntegrity: build/recovery.d.ts#checkIntegrity
 checkIntegrityInBackground: build/background-check.d.ts#checkIntegrityInBackground
 checkpoint: build/checkpoint.d.ts#checkpoint
+checkpointRound: build/checkpoint-worker.d.ts#checkpointRound
 clearDatabase: build/clear.d.ts#clearDatabase
 confineToFile: build/confine.d.ts#confineToFile
 eachStatement: build/statements.d.ts#eachStatement
@@ -118,6 +129,7 @@ setAutocheckpoint: build/checkpoint.d.ts#setAutocheckpoint
 snapshot: build/recovery.d.ts#snapshot
 sqlJsConnection: build/sqljs.d.ts#sqlJsConnection
 sqliteFault: build/faults.d.ts#sqliteFault
+startCheckpointWorker: build/checkpoint-worker.d.ts#startCheckpointWorker
 syncedTransaction: build/transaction.d.ts#syncedTransaction
 tableColumns: build/migrate.d.ts#tableColumns
 transaction: build/transaction.d.ts#transaction
@@ -306,6 +318,86 @@ export declare function listRecoveries(path: string, options?: Pick<QuarantineOp
 ### build/checked-log.d.ts#openCheckedEventLog
 export declare function openCheckedEventLog<E extends LogRecord>(path: string, parse: Parse<E>, options: UncheckedEventLogOptions<E>): UncheckedEventLog<E>;
 export declare function openCheckedEventLog<E extends LogRecord>(path: string, parse: Parse<E>, options?: CheckedEventLogOptions<E>): CheckedEventLog<E>;
+
+### build/checkpoint-worker.d.ts#CHECKPOINT_EVERY_MS
+export declare const CHECKPOINT_EVERY_MS = 5e3;
+
+### build/checkpoint-worker.d.ts#CheckpointData
+export interface CheckpointData {
+  readonly files: readonly string[];
+  readonly folders: readonly string[];
+  readonly everyMs: number;
+  readonly behindPages: number;
+  readonly slowMs: number;
+}
+
+### build/checkpoint-worker.d.ts#CheckpointNote
+export type CheckpointNote = {
+  readonly kind: "behind";
+  readonly file: string;
+  readonly pages: number;
+  readonly checkpointed: number;
+} | {
+  readonly kind: "caught-up";
+  readonly file: string;
+  readonly pages: number;
+} | {
+  readonly kind: "slow";
+  readonly file: string;
+  readonly ms: number;
+} | {
+  readonly kind: "fault";
+  readonly file: string;
+  readonly message: string;
+};
+
+### build/checkpoint-worker.d.ts#CheckpointPorts
+export interface CheckpointPorts {
+  checkpoint(path: string): Checkpointed;
+  exists(path: string): boolean;
+  list(folder: string): readonly string[];
+  now(): number;
+  note(note: CheckpointNote): void;
+}
+
+### build/checkpoint-worker.d.ts#CheckpointState
+export interface CheckpointState {
+  readonly behind: Set<string>;
+  readonly faults: Map<string, string>;
+}
+
+### build/checkpoint-worker.d.ts#CheckpointWorker
+export interface CheckpointWorker {
+  readonly ready: Promise<void>;
+  stop(): Promise<void>;
+}
+
+### build/checkpoint-worker.d.ts#CheckpointWorkerOptions
+export interface CheckpointWorkerOptions {
+  readonly files: readonly string[];
+  readonly folders?: readonly string[] | undefined;
+  readonly everyMs?: number | undefined;
+  readonly behindPages?: number | undefined;
+  readonly slowMs?: number | undefined;
+  readonly resourceLimits?: ResourceLimits | undefined;
+  readonly onNote: (note: CheckpointNote) => void;
+  readonly onEnd?: ((error: unknown) => void) | undefined;
+}
+
+### build/checkpoint-worker.d.ts#DEFAULT_AUTOCHECKPOINT_PAGES
+export declare const DEFAULT_AUTOCHECKPOINT_PAGES = 1e3;
+
+### build/checkpoint-worker.d.ts#SLOW_CHECKPOINT_MS
+export declare const SLOW_CHECKPOINT_MS = 5e3;
+
+### build/checkpoint-worker.d.ts#WAL_BEHIND_PAGES
+export declare const WAL_BEHIND_PAGES = 16384;
+
+### build/checkpoint-worker.d.ts#checkpointRound
+export declare function checkpointRound(data: CheckpointData, ports: CheckpointPorts, state: CheckpointState): void;
+
+### build/checkpoint-worker.d.ts#startCheckpointWorker
+export declare function startCheckpointWorker(options: CheckpointWorkerOptions): CheckpointWorker;
 
 ### build/checkpoint.d.ts#AutocheckpointDatabase
 export type AutocheckpointDatabase = Pick<SqlConnection, "exec">;
@@ -511,6 +603,8 @@ export declare function sqliteFault(error: unknown): SqliteFault | undefined;
 
 ### build/fold-snapshot-file.d.ts#FoldSnapshotFile
 export interface FoldSnapshotFile extends FoldSnapshot {
+  checkpoint(mode?: CheckpointMode): Checkpointed;
+  setAutocheckpoint(pages: number): void;
   close(): void;
 }
 
