@@ -36,7 +36,7 @@ jobs:
   # API of pull requests: a nested job with more permissions stops the release run.
   changes:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       run: ${{ steps.paths.outputs.run }}
       power: ${{ steps.paths.outputs.power }}
