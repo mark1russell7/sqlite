@@ -78,7 +78,7 @@ const parse = (value: unknown): Note => value as Note;
 describe("the portable entry", () => {
   it("imports no module out of the package at run time", () => {
     expect(closure("portable.ts")).toEqual({
-      modules: ["checkpoint.ts", "clear.ts", "event-log.ts", "fold-snapshot.ts", "migrate.ts", "portable.ts", "probe.ts", "projection.ts", "schema.ts", "sqljs.ts", "transaction.ts", "wasm.ts"],
+      modules: ["checkpoint.ts", "clear.ts", "event-log.ts", "fold-snapshot.ts", "migrate.ts", "portable.ts", "probe.ts", "projection.ts", "schema.ts", "sqljs.ts", "trace.ts", "transaction.ts", "wasm.ts"],
       external: [],
     });
   });
@@ -97,6 +97,7 @@ describe("the portable entry", () => {
         "projection.ts",
         "schema.ts",
         "sqljs.ts",
+        "trace.ts",
         "transaction.ts",
         "wasm.ts",
       ],
@@ -147,8 +148,10 @@ describe("the portable entry", () => {
       "schemaVersion",
       "setAutocheckpoint",
       "sqlJsConnection",
+      "statementFacts",
       "syncedTransaction",
       "tableColumns",
+      "traceConnection",
       "transaction",
       "userVersion",
       "wasmConnection",

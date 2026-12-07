@@ -102,6 +102,15 @@ export {
   type CheckpointWorker,
   type CheckpointWorkerOptions,
 } from "./checkpoint-worker.ts";
+export {
+  statementFacts,
+  traceConnection,
+  type SqlTrace,
+  type StatementFacts,
+  type StatementSpan,
+  type TraceableConnection,
+  type TransactionFacts,
+} from "./trace.ts";
 export { SQLITE_FAULT_ACTIONS, sqliteFault, type SqliteFault, type SqliteFaultAction, type SqliteFaultKind } from "./faults.ts";
 
 /**

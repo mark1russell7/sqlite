@@ -1,0 +1,137 @@
+// The spans of the entry `/otel`. Each test is a probe of one class of bug: a statement span that does not join the
+// active span, an attribute that holds a literal or a bound value, a fault with no kind, or a span with no parent.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { captureTelemetry } from "@mark1russell7/rigor-testkit/otel";
+import { context, SpanKind, SpanStatusCode } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openDatabase } from "./database.ts";
+import { sqliteTrace } from "./otel.ts";
+import { transaction } from "./transaction.ts";
+
+const capture = captureTelemetry();
+const tracer = capture.tracerProvider.getTracer("test");
+const SECRET = "Zq-secret-7731";
+
+let folder: string;
+
+beforeEach(async () => {
+  // what a program registers, for example with startNodeTelemetry() of @mark1russell7/otel-ts/node
+  context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  folder = mkdtempSync(join(tmpdir(), "sqlite-otel-"));
+  await capture.reset();
+});
+
+afterEach(() => {
+  context.disable();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+const parentOf = (span: ReadableSpan | undefined): string | undefined => span?.parentSpanContext?.spanId;
+const byName = (spans: readonly ReadableSpan[], name: string): ReadableSpan[] => spans.filter((span) => span.name === name);
+
+describe("sqliteTrace", () => {
+  it("gives a CLIENT span with the database attributes to each statement in an active span, as its child", async () => {
+    const db = openDatabase(":memory:", { trace: sqliteTrace({ tracer }) });
+    db.exec("CREATE TABLE events (id INTEGER PRIMARY KEY, body TEXT)");
+    tracer.startActiveSpan("request", (request) => {
+      db.prepare("INSERT INTO events (body) VALUES (?)").run(SECRET);
+      db.prepare("SELECT body FROM events WHERE body = ?").get(SECRET);
+      request.end();
+    });
+    const spans = await capture.spans();
+    const [request] = byName(spans, "request");
+    const [insert] = byName(spans, "INSERT events");
+    const [select] = byName(spans, "SELECT events");
+    expect(insert?.kind).toBe(SpanKind.CLIENT);
+    expect(parentOf(insert)).toBe(request?.spanContext().spanId);
+    expect(parentOf(select)).toBe(request?.spanContext().spanId);
+    expect(insert?.attributes).toEqual({
+      "db.system.name": "sqlite",
+      "db.operation.name": "INSERT",
+      "db.collection.name": "events",
+      "db.query.summary": "INSERT events",
+    });
+    expect(select?.status.code).toBe(SpanStatusCode.UNSET);
+    // the statement before the request had no active span, so it has no span
+    expect(byName(spans, "CREATE TABLE events")).toEqual([]);
+    db.close();
+  });
+
+  it("holds no literal of the text and no bound value in a span", async () => {
+    const db = openDatabase(":memory:", { trace: sqliteTrace({ tracer }) });
+    db.exec("CREATE TABLE t (a TEXT, n INTEGER)");
+    tracer.startActiveSpan("request", (request) => {
+      db.exec(`INSERT INTO t VALUES ('${SECRET}', 4242)`);
+      db.prepare(`SELECT * FROM t WHERE a = '${SECRET}' OR a = ?`).all(SECRET);
+      expect(() => db.exec(`SELECT '${SECRET}' FROM missing`)).toThrow();
+      request.end();
+    });
+    const spans = await capture.spans();
+    expect(spans.length).toBe(4);
+    const text = JSON.stringify(spans.map((span) => ({ name: span.name, attributes: span.attributes, status: span.status, events: span.events })));
+    expect(text).not.toContain("secret");
+    expect(text).not.toContain("4242");
+  });
+
+  it("gives a transaction a CLIENT span with its statements as children", async () => {
+    const db = openDatabase(":memory:", { trace: sqliteTrace({ tracer }) });
+    db.exec("CREATE TABLE t (x)");
+    tracer.startActiveSpan("job", (job) => {
+      transaction(db, () => db.prepare("INSERT INTO t VALUES (1)").run(), { commit: false });
+      job.end();
+    });
+    const spans = await capture.spans();
+    const [job] = byName(spans, "job");
+    const [write] = byName(spans, "write transaction");
+    expect(parentOf(write)).toBe(job?.spanContext().spanId);
+    expect(write?.attributes).toEqual({
+      "db.system.name": "sqlite",
+      "db.operation.name": "BEGIN IMMEDIATE",
+      "sqlite.transaction.kind": "write",
+      "sqlite.transaction.commit": false,
+    });
+    const children = spans.filter((span) => parentOf(span) === write?.spanContext().spanId).map((span) => span.name);
+    expect(children).toEqual(["BEGIN IMMEDIATE", "INSERT t", "ROLLBACK"]);
+  });
+
+  it("sets ERROR with the kind of the fault for a busy file and for a constraint, with no message of SQLite", async () => {
+    const file = join(folder, "busy.db");
+    const holder = openDatabase(file);
+    holder.exec("CREATE TABLE t (id PRIMARY KEY)");
+    holder.exec("BEGIN IMMEDIATE");
+    const db = openDatabase(file, { trace: sqliteTrace({ tracer }) });
+    tracer.startActiveSpan("request", (request) => {
+      expect(() => transaction(db, () => db.prepare("INSERT INTO t VALUES (1)").run())).toThrow(/locked|busy/i);
+      request.end();
+    });
+    holder.exec("ROLLBACK");
+    tracer.startActiveSpan("again", (again) => {
+      db.prepare("INSERT INTO t VALUES (1)").run();
+      expect(() => db.prepare("INSERT INTO t VALUES (1)").run()).toThrow(/UNIQUE/);
+      again.end();
+    });
+    const spans = await capture.spans();
+    const [begin] = byName(spans, "BEGIN IMMEDIATE");
+    expect(begin?.status).toEqual({ code: SpanStatusCode.ERROR, message: "SQLite fault busy" });
+    expect(begin?.attributes).toMatchObject({ "error.type": "busy", "db.response.status_code": "5", "sqlite.fault.action": "retry" });
+    const [write] = byName(spans, "write transaction");
+    expect(write?.attributes["error.type"]).toBe("busy");
+    const failed = byName(spans, "INSERT t").find((span) => span.status.code === SpanStatusCode.ERROR);
+    expect(failed?.attributes).toMatchObject({ "error.type": "constraint", "db.response.status_code": "1555" });
+    expect(failed?.events).toEqual([]);
+    db.close();
+    holder.close();
+  });
+
+  it("makes no span with no SDK, and the statements still give their rows", () => {
+    const db = openDatabase(":memory:", { trace: sqliteTrace() });
+    db.exec("CREATE TABLE t (x); INSERT INTO t VALUES (1)");
+    expect(transaction(db, () => db.prepare("SELECT x FROM t").all())).toEqual([{ x: 1 }]);
+    db.close();
+  });
+});

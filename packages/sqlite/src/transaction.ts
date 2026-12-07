@@ -7,6 +7,7 @@
  */
 import type { SqlConnection } from "./connection.ts";
 import { isInTransaction } from "./probe.ts";
+import { inTransactionSpan, type TransactionFacts } from "./trace.ts";
 
 /** The part of a connection that a transaction uses. A test can give a fake. */
 export type TransactionDatabase = Pick<SqlConnection, "exec" | "isTransaction">;
@@ -71,7 +72,16 @@ function isThenable(value: unknown): boolean {
  * @param options - The function that gets a failed rollback, the behavior in a transaction in progress, and the dry run.
  */
 export function transaction<T>(db: TransactionDatabase, work: () => T, options: TransactionOptions = {}): T {
-  return run(db, "BEGIN IMMEDIATE", work, options);
+  return traced(db, "write", options, () => run(db, "BEGIN IMMEDIATE", work, options));
+}
+
+/**
+ * This function does the body in the span of a transaction when the connection has a trace. A call in a transaction in
+ * progress with `nested: "savepoint"` gives the kind `savepoint`.
+ */
+function traced<T>(db: TransactionDatabase, kind: TransactionFacts["kind"], options: TransactionOptions, body: () => T): T {
+  const savepoint = options.nested === "savepoint" && isInTransaction(db);
+  return inTransactionSpan(db, { kind: savepoint ? "savepoint" : kind, commit: options.commit !== false }, body);
 }
 
 /**
@@ -90,6 +100,11 @@ export function transaction<T>(db: TransactionDatabase, work: () => T, options: 
  * @param options - The function that gets a failed rollback, and the behavior in a transaction in progress.
  */
 export function readTransaction<T>(db: ReadTransactionDatabase, work: () => T, options: TransactionOptions = {}): T {
+  return traced(db, "read", options, () => readBody(db, work, options));
+}
+
+/** This function is the body of `readTransaction`. */
+function readBody<T>(db: ReadTransactionDatabase, work: () => T, options: TransactionOptions): T {
   const row = db.prepare("PRAGMA query_only").get() as { readonly query_only?: number | bigint } | undefined;
   const readOnly = Number(row?.query_only ?? 0) !== 0;
   if (!readOnly) db.exec("PRAGMA query_only = ON");
@@ -133,6 +148,11 @@ export type SyncedTransactionDatabase = Pick<SqlConnection, "exec" | "prepare" |
  * @param options - The function that gets a failed rollback, and the dry run.
  */
 export function syncedTransaction<T>(db: SyncedTransactionDatabase, work: () => T, options: TransactionOptions = {}): T {
+  return traced(db, "synced", { ...options, nested: "refuse" }, () => syncedBody(db, work, options));
+}
+
+/** This function is the body of `syncedTransaction`. */
+function syncedBody<T>(db: SyncedTransactionDatabase, work: () => T, options: TransactionOptions): T {
   if (isInTransaction(db)) throw new Error("A synced transaction needs its own commit, so it cannot start in a transaction in progress.");
   const row = db.prepare("PRAGMA synchronous").get() as { readonly synchronous?: number | bigint } | undefined;
   // The values are 0 OFF, 1 NORMAL, 2 FULL and 3 EXTRA.

@@ -454,6 +454,27 @@ try {
 - It gives `undefined` for an error that is not of SQLite.
 - `SQLITE_FAULT_ACTIONS` is the table of the action of each kind.
 
+## The spans of a connection
+
+The option `trace` of `openDatabase` gives a span to each statement and each transaction. `sqliteTrace` of the entry `@mark1russell7/sqlite/otel` makes the spans on OpenTelemetry. Install `@opentelemetry/api` for this entry.
+
+```ts
+import { openDatabase, transaction } from "@mark1russell7/sqlite";
+import { sqliteTrace } from "@mark1russell7/sqlite/otel";
+
+const db = openDatabase("app.db", { trace: sqliteTrace() });
+transaction(db, () => db.prepare("INSERT INTO events (body) VALUES (?)").run(body));
+```
+
+- Each statement gets a CLIENT span. The span is a child of the active span, with a name, for example `INSERT events`.
+- The attributes are `db.system.name`, `db.operation.name`, `db.collection.name` and `db.query.summary`.
+- No attribute holds the SQL text, a literal of the text or a bound value.
+- A statement with no active span that records gets no span. With no SDK, the cost of a statement is one check.
+- Each transaction gets a CLIENT span, and its statements are children of that span.
+- A fault of SQLite sets the status ERROR. The attribute `error.type` is the kind of the fault, for example `busy`.
+- The span of `iterate` ends at the last row, at an error or at `return`.
+- `traceConnection` gives a trace to a connection that you opened in a different way, for example an adapter of the entry `/portable`.
+
 ## The recovery of a broken file
 
 A power cut, a bad disk or a copy of an open file can break a file. These functions find a broken file, move it away and keep its data.
