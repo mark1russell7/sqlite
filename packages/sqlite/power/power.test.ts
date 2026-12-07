@@ -91,9 +91,10 @@ function importsOf(text: string): string[] {
 }
 
 /**
- * This function builds the folder of the subject: the modules of `src` but the tests and the conformance suite, which
- * imports `fast-check`, the files of `subject`, and a `node_modules` folder with only the file of the stop point. It
- * throws when a module imports a package that the folder does not hold, because the container has no packages.
+ * This function builds the folder of the subject: the modules of `src` but the tests, the conformance suite (it
+ * imports `fast-check`) and the entry `otel.ts` (it imports `@opentelemetry/api`). Then it adds the files of `subject`
+ * and a `node_modules` folder with only the file of the stop point. It throws when a module imports a package that the
+ * folder does not hold, because the container has no packages.
  */
 function subjectFolder(): string {
   const folder = mkdtempSync(join(tmpdir(), "sqlite-power-"));
@@ -107,7 +108,7 @@ function subjectFolder(): string {
   const relative = (name: string): boolean => name.startsWith(".");
   mkdirSync(join(folder, "src"));
   for (const name of readdirSync(join(PACKAGE, "src"))) {
-    if (name.endsWith(".ts") && !name.endsWith(".test.ts") && name !== "conformance.ts") copy(join(PACKAGE, "src", name), join(folder, "src", name), relative);
+    if (name.endsWith(".ts") && !name.endsWith(".test.ts") && name !== "conformance.ts" && name !== "otel.ts") copy(join(PACKAGE, "src", name), join(folder, "src", name), relative);
   }
   mkdirSync(join(folder, "power", "subject"), { recursive: true });
   for (const name of readdirSync(SUBJECT_FILES)) {

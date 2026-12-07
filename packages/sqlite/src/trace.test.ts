@@ -47,7 +47,7 @@ describe("statementFacts", () => {
     const literal = fc.stringMatching(/^[A-Za-z0-9 _.;()'"-]{1,24}$/).map((text) => `Zq${text}`);
     fc.assert(
       fc.property(literal, fc.constantFrom("SELECT * FROM t WHERE a = '%'", "INSERT INTO t VALUES ('%', 1)", "UPDATE t SET a = '%'", "DELETE FROM t WHERE a = '%' OR b = X'00'", "SELECT '%' FROM t"), (secret, template) => {
-        const sql = template.replace("%", secret.replaceAll("'", "''"));
+        const sql = template.replaceAll("%", secret.replaceAll("'", "''"));
         expect(JSON.stringify(statementFacts(sql))).not.toContain("Zq");
       }),
     );
