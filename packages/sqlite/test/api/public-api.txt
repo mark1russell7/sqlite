@@ -83,6 +83,7 @@ type SqlJsDatabase: build/sqljs.d.ts#SqlJsDatabase
 type SqlJsStatement: build/sqljs.d.ts#SqlJsStatement
 type SqlJsValue: build/sqljs.d.ts#SqlJsValue
 type SqlStatement: build/connection.d.ts#SqlStatement
+type SqlTrace: build/trace.d.ts#SqlTrace
 type SqlValue: build/connection.d.ts#SqlValue
 type SqliteFault: build/faults.d.ts#SqliteFault
 type SqliteFaultAction: build/faults.d.ts#SqliteFaultAction
@@ -90,10 +91,14 @@ type SqliteFaultKind: build/faults.d.ts#SqliteFaultKind
 type StandardIssue: build/schema.d.ts#StandardIssue
 type StandardResult: build/schema.d.ts#StandardResult
 type StandardSchema: build/schema.d.ts#StandardSchema
+type StatementFacts: build/trace.d.ts#StatementFacts
 type StatementSource: build/statements.d.ts#StatementSource
+type StatementSpan: build/trace.d.ts#StatementSpan
 type SyncedTransactionDatabase: build/transaction.d.ts#SyncedTransactionDatabase
 type Synchronous: build/database.d.ts#Synchronous
+type TraceableConnection: build/trace.d.ts#TraceableConnection
 type TransactionDatabase: build/transaction.d.ts#TransactionDatabase
+type TransactionFacts: build/trace.d.ts#TransactionFacts
 type TransactionOptions: build/transaction.d.ts#TransactionOptions
 type UncheckedEventLog: build/checked-log.d.ts#UncheckedEventLog
 type UncheckedEventLogOptions: build/checked-log.d.ts#UncheckedEventLogOptions
@@ -130,8 +135,10 @@ snapshot: build/recovery.d.ts#snapshot
 sqlJsConnection: build/sqljs.d.ts#sqlJsConnection
 sqliteFault: build/faults.d.ts#sqliteFault
 startCheckpointWorker: build/checkpoint-worker.d.ts#startCheckpointWorker
+statementFacts: build/trace.d.ts#statementFacts
 syncedTransaction: build/transaction.d.ts#syncedTransaction
 tableColumns: build/migrate.d.ts#tableColumns
+traceConnection: build/trace.d.ts#traceConnection
 transaction: build/transaction.d.ts#transaction
 userVersion: build/migrate.d.ts#userVersion
 wasmConnection: build/wasm.d.ts#wasmConnection
@@ -187,12 +194,17 @@ type SqlJsDatabase: build/sqljs.d.ts#SqlJsDatabase
 type SqlJsStatement: build/sqljs.d.ts#SqlJsStatement
 type SqlJsValue: build/sqljs.d.ts#SqlJsValue
 type SqlStatement: build/connection.d.ts#SqlStatement
+type SqlTrace: build/trace.d.ts#SqlTrace
 type SqlValue: build/connection.d.ts#SqlValue
 type StandardIssue: build/schema.d.ts#StandardIssue
 type StandardResult: build/schema.d.ts#StandardResult
 type StandardSchema: build/schema.d.ts#StandardSchema
+type StatementFacts: build/trace.d.ts#StatementFacts
+type StatementSpan: build/trace.d.ts#StatementSpan
 type SyncedTransactionDatabase: build/transaction.d.ts#SyncedTransactionDatabase
+type TraceableConnection: build/trace.d.ts#TraceableConnection
 type TransactionDatabase: build/transaction.d.ts#TransactionDatabase
+type TransactionFacts: build/trace.d.ts#TransactionFacts
 type TransactionOptions: build/transaction.d.ts#TransactionOptions
 type WasmConnection: build/wasm.d.ts#WasmConnection
 type WasmDatabase: build/wasm.d.ts#WasmDatabase
@@ -209,11 +221,19 @@ readTransaction: build/transaction.d.ts#readTransaction
 schemaVersion: build/migrate.d.ts#schemaVersion
 setAutocheckpoint: build/checkpoint.d.ts#setAutocheckpoint
 sqlJsConnection: build/sqljs.d.ts#sqlJsConnection
+statementFacts: build/trace.d.ts#statementFacts
 syncedTransaction: build/transaction.d.ts#syncedTransaction
 tableColumns: build/migrate.d.ts#tableColumns
+traceConnection: build/trace.d.ts#traceConnection
 transaction: build/transaction.d.ts#transaction
 userVersion: build/migrate.d.ts#userVersion
 wasmConnection: build/wasm.d.ts#wasmConnection
+
+## ./otel (build/otel.d.ts): names
+
+SQLITE_TRACER: build/otel.d.ts#SQLITE_TRACER
+SqliteTraceOptions: build/otel.d.ts#SqliteTraceOptions
+sqliteTrace: build/otel.d.ts#sqliteTrace
 
 ## Declarations
 
@@ -477,6 +497,7 @@ export interface OpenOptions {
   readonly autocheckpointPages?: number | undefined;
   readonly makeFolder?: boolean | undefined;
   readonly folderMode?: number | undefined;
+  readonly trace?: SqlTrace | undefined;
 }
 
 ### build/database.d.ts#Synchronous
@@ -705,6 +726,17 @@ export declare function tableColumns(db: SqlConnection, table: string): string[]
 ### build/migrate.d.ts#userVersion
 export declare function userVersion(db: SqlConnection): number;
 
+### build/otel.d.ts#SQLITE_TRACER
+export declare const SQLITE_TRACER = "@mark1russell7/sqlite";
+
+### build/otel.d.ts#SqliteTraceOptions
+export interface SqliteTraceOptions {
+  readonly tracer?: Tracer | undefined;
+}
+
+### build/otel.d.ts#sqliteTrace
+export declare function sqliteTrace(options?: SqliteTraceOptions): SqlTrace;
+
 ### build/projection.d.ts#Projected
 export interface Projected {
   readonly rebuilt: boolean;
@@ -880,6 +912,43 @@ export interface StatementSource<S extends SourcedStatement> {
 
 ### build/statements.d.ts#eachStatement
 export declare function eachStatement<S extends SourcedStatement>(db: StatementSource<S>, sql: string): Generator<S, void, undefined>;
+
+### build/trace.d.ts#SqlTrace
+export interface SqlTrace {
+  statement(facts: () => StatementFacts): StatementSpan | undefined;
+  transaction<T>(facts: TransactionFacts, work: () => T): T;
+}
+
+### build/trace.d.ts#StatementFacts
+export interface StatementFacts {
+  readonly operation: string;
+  readonly collection: string | undefined;
+  readonly summary: string;
+  readonly batchSize: number | undefined;
+}
+
+### build/trace.d.ts#StatementSpan
+export interface StatementSpan {
+  end(error?: unknown): void;
+}
+
+### build/trace.d.ts#TraceableConnection
+export interface TraceableConnection {
+  exec(sql: string): unknown;
+  prepare(sql: string): object;
+}
+
+### build/trace.d.ts#TransactionFacts
+export interface TransactionFacts {
+  readonly kind: "write" | "read" | "synced" | "savepoint";
+  readonly commit: boolean;
+}
+
+### build/trace.d.ts#statementFacts
+export declare function statementFacts(sql: string): StatementFacts;
+
+### build/trace.d.ts#traceConnection
+export declare function traceConnection<D extends TraceableConnection>(db: D, trace: SqlTrace): D;
 
 ### build/transaction.d.ts#Nested
 export type Nested = "refuse" | "savepoint";

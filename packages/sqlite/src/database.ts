@@ -9,6 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { checkPages } from "./checkpoint.ts";
 import { NodeDatabase } from "./node-sqlite.ts";
 import { probeTransaction } from "./probe.ts";
+import { traceConnection, type SqlTrace } from "./trace.ts";
 
 /** The values of the pragma `synchronous`. */
 export type Synchronous = "OFF" | "NORMAL" | "FULL" | "EXTRA";
@@ -58,6 +59,11 @@ export interface OpenOptions {
   readonly makeFolder?: boolean | undefined;
   /** This value is the mode of the folders that `makeFolder` makes, for example `0o700`. */
   readonly folderMode?: number | undefined;
+  /**
+   * This value gives a span to each statement and each transaction of the connection. `sqliteTrace` of the entry
+   * `@mark1russell7/sqlite/otel` gives one on OpenTelemetry. The pragmas of the open get no span. The default is no trace.
+   */
+  readonly trace?: SqlTrace | undefined;
 }
 
 /** The primary result code of SQLite for a write to a database that the connection cannot write. */
@@ -124,5 +130,5 @@ export function openDatabase(path: string, options: OpenOptions = {}): DatabaseS
     db.close();
     throw error;
   }
-  return db;
+  return options.trace === undefined ? db : traceConnection(db, options.trace);
 }

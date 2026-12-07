@@ -38,6 +38,7 @@
     ".": "./src/index.ts",
     "./warning": "./src/warning.ts",
     "./portable": "./src/portable.ts",
+    "./otel": "./src/otel.ts",
     "./package.json": "./package.json"
   },
   "files": [
@@ -63,6 +64,11 @@
         "import": "./build/portable.js",
         "default": "./build/portable.js"
       },
+      "./otel": {
+        "types": "./build/otel.d.ts",
+        "import": "./build/otel.js",
+        "default": "./build/otel.js"
+      },
       "./package.json": "./package.json"
     }
   },
@@ -77,6 +83,14 @@
     "test:crash": "vitest run --config vitest.crash.config.ts",
     "test:power": "vitest run --config vitest.power.config.ts"
   },
+  "peerDependencies": {
+    "@opentelemetry/api": "^1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@opentelemetry/api": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@mark1russell7/cue": "^2.0.0",
     "@mark1russell7/harness": "^0.16.5",
@@ -85,6 +99,12 @@
     "@mark1russell7/rigor-generators": "^0.2.0",
     "@mark1russell7/rigor-statistics": "^0.2.7",
     "@mark1russell7/rigor-testkit": "^0.1.18",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/api-logs": "^0.223.2",
+    "@opentelemetry/context-async-hooks": "^2.12.1",
+    "@opentelemetry/sdk-logs": "^0.223.2",
+    "@opentelemetry/sdk-metrics": "^2.12.1",
+    "@opentelemetry/sdk-trace-base": "^2.12.1",
     "@sqlite.org/sqlite-wasm": "3.54.1-build1",
     "@types/node": "^26.6.5",
     "@types/node-22": "npm:@types/node@22.20.7",
