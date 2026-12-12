@@ -5,7 +5,19 @@
  *
  * @packageDocumentation
  */
-import { context, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Attributes, type Context, type Span, type Tracer } from "@opentelemetry/api";
+import {
+  context,
+  ProxyTracer,
+  ProxyTracerProvider,
+  ROOT_CONTEXT,
+  SpanKind,
+  SpanStatusCode,
+  trace,
+  type Attributes,
+  type Context,
+  type Span,
+  type Tracer,
+} from "@opentelemetry/api";
 import { sqliteFault } from "./faults.ts";
 import type { SqlTrace, StatementFacts, StatementSpan, TransactionFacts } from "./trace.ts";
 
@@ -67,6 +79,22 @@ function records(parent: Context): boolean {
   return parent !== ROOT_CONTEXT && trace.getSpan(parent)?.isRecording() === true;
 }
 
+/** The delegate of a global tracer provider with no SDK: the no-op provider of the API. */
+const NO_SDK = new ProxyTracerProvider().getDelegate();
+
+/**
+ * This function tells if a program registered a tracer provider of an SDK on the global API. A global provider of a
+ * different copy of the API is not a `ProxyTracerProvider` of this copy, so the function gives true. Then the statements
+ * get spans when a span records.
+ */
+function sdkRegistered(): boolean {
+  const provider = trace.getTracerProvider();
+  return !(provider instanceof ProxyTracerProvider) || provider.getDelegate() !== NO_SDK;
+}
+
+/** This function always gives true: a tracer that is not a tracer of the global API can always make a span. */
+const always = (): boolean => true;
+
 /**
  * This function gives a trace on the API of OpenTelemetry, for the option `trace` of `openDatabase` or for
  * `traceConnection`.
@@ -76,7 +104,11 @@ function records(parent: Context): boolean {
  *   `db.query.summary`, and `db.namespace` with the option `namespace`. No attribute holds the SQL text or a bound
  *   value. The span has no `db.query.text`: a text can hold a literal, and SQLite can read a double-quoted name as a
  *   text value.
- * - A statement with no active span that records gets no span. With no SDK, the cost of a statement is this one check.
+ * - With no SDK at the `prepare` of a statement, the statement keeps the methods of the driver. A run of it has no cost
+ *   of the trace, and it does not get a span at any time. Thus register the SDK before you open the database, as the docs of
+ *   OpenTelemetry tell. This applies to the default tracer and to each other tracer of the global API (a `ProxyTracer`).
+ *   A tracer of a provider that you give always traces.
+ * - A traced statement with no active span that records gets no span. The cost of the statement is then one check.
  * - Each transaction gets a CLIENT span with its statements as children. The attribute `sqlite.transaction.kind` tells
  *   its kind, and `sqlite.transaction.commit` is false for a dry run.
  * - A fault of SQLite sets the status ERROR, with the kind of the fault as `error.type`, for example `busy` or `locked`.
@@ -90,6 +122,7 @@ export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
     throw new RangeError(`The namespace is a name that is not empty, not ${JSON.stringify(namespace)}.`);
   }
   return {
+    live: tracer instanceof ProxyTracer ? sdkRegistered : always,
     statement(facts: () => StatementFacts): StatementSpan | undefined {
       if (!records(context.active())) return undefined;
       const known = facts();

@@ -508,8 +508,9 @@ transaction(db, () => db.prepare("INSERT INTO events (body) VALUES (?)").run(bod
 - The attributes are `db.system.name`, `db.operation.name`, `db.collection.name` and `db.query.summary`.
 - The option `namespace` gives the attribute `db.namespace`: a name of the database, for example `sqliteTrace({ namespace: "store" })`. Do not give a path: a path can hold a user name.
 - No attribute holds the SQL text, a literal of the text or a bound value. The span has no `db.query.text`: SQLite can read a double-quoted name as a text value.
-- A statement with no active span that records gets no span. With no SDK, the cost of a statement is one check.
-- A speed gate holds this cost in CI: with no SDK, the trace adds under 2 % to a prepared read. The workflow `trace-cost.yml` reads 5 jobs with `notSlowerVerdict` of rigor-bench.
+- Register the SDK of OpenTelemetry before you open the database, as the docs of OpenTelemetry tell. With no SDK at the `prepare` of a statement, the statement keeps the methods of the driver. A run of it has no cost of the trace. It does not get a span at any time, also after the SDK starts.
+- A traced statement with no active span that records gets no span. The cost of the statement is then one check.
+- A speed gate holds the cost in CI: with no SDK, the trace adds under 2 % to a prepared read. The workflow `trace-cost.yml` reads 5 jobs with `notSlowerVerdict` of rigor-bench. The same workflow also gives the cost of a span with an SDK, as a report with no claim.
 - Each transaction gets a CLIENT span, and its statements are children of that span.
 - A fault of SQLite sets the status ERROR. The attribute `error.type` is the kind of the fault, for example `busy`.
 - The span of `iterate` ends at the last row, at an error or at `return`.

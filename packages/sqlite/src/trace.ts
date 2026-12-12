@@ -46,6 +46,12 @@ export interface SqlTrace {
    * facts only when the span needs them.
    */
   statement(facts: () => StatementFacts): StatementSpan | undefined;
+  /**
+   * This optional function tells if the trace can make a span at this time. The connection uses it one time at each
+   * `prepare`. When it gives false, the statement keeps the methods of the driver, so a run of the statement has no cost
+   * of the trace. Such a statement does not get a span at any time. A trace with no `live` function traces each statement.
+   */
+  live?(): boolean;
   /** This function does `work` in the span of one transaction, with the span active, and gives the result of the work. */
   transaction<T>(facts: TransactionFacts, work: () => T): T;
 }
@@ -134,6 +140,8 @@ function spanIterator(rows: RowIterator, span: StatementSpan): RowIterator {
 
 /** This function gives a span to each run of a prepared statement. It changes the statement and gives it. */
 function traceStatement<S extends object>(statement: S, sql: string, trace: SqlTrace): S {
+  // A trace that can make no span now leaves the statement as it is: a run of it has no cost of the trace
+  if (trace.live?.() === false) return statement;
   // The text that SQLite compiled is the first statement of the text. The rest of the text does not run.
   const source = (statement as { readonly sourceSQL?: unknown }).sourceSQL;
   const text = typeof source === "string" ? source : sql;
@@ -170,6 +178,8 @@ function traceStatement<S extends object>(statement: S, sql: string, trace: SqlT
  * - Each run of a prepared statement (`run`, `get`, `all` and `iterate`) and each `exec` asks the trace for a span. The
  *   span of `iterate` ends at the last row, at an error or at `return`. An iteration that stops with no `return` keeps
  *   its span open.
+ * - When the function `live` of the trace gives false at a `prepare`, the statement keeps the methods of the driver. It
+ *   gets no span, also after the trace becomes live.
  * - Each transaction of this package (`transaction`, `readTransaction` and `syncedTransaction`) asks the trace for a
  *   span. The statements of the work are its children.
  * - A statement that does not go through `prepare` or `exec` gets no span, for example a statement of a tag store.

@@ -5,8 +5,8 @@
  * The child writes a file of events. Then it opens three connections to the file, one for each source of a pair:
  *
  * - `base`: a connection with no trace.
- * - `candidate`: a connection with the trace of `sqliteTrace()`. The process has no SDK of OpenTelemetry, so the trace
- *   makes no span. This is the path that the gate holds: the cost of the trace with no SDK.
+ * - `candidate`: a connection with the trace of `sqliteTrace()`. The process has no SDK of OpenTelemetry, so the
+ *   statement keeps the methods of the driver. This is the path that the gate holds: the cost of the trace with no SDK.
  * - `copy`: a second connection with no trace, for the A/A pair.
  *
  * `pairedChild` of rigor-bench takes the samples of the three sources in turn. Thus a slow period of the runner falls

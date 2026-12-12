@@ -950,6 +950,7 @@ export declare function eachStatement<S extends SourcedStatement>(db: StatementS
 ### build/trace.d.ts#SqlTrace
 export interface SqlTrace {
   statement(facts: () => StatementFacts): StatementSpan | undefined;
+  live?(): boolean;
   transaction<T>(facts: TransactionFacts, work: () => T): T;
 }
 
