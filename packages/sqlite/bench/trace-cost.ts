@@ -5,7 +5,8 @@
  * Usage:
  * - `node bench/trace-cost.ts measure <job> [rounds] [--flip]` starts a paired child for each case and round. It writes
  *   one JSON line for each record, then one line with the computer. With `--flip`, the trace of the candidate waits a
- *   tenth of the time of a read at each statement. The flip shows that the gate blocks a cost.
+ *   tenth of the time of a read at each statement. The flip shows that the gate blocks a cost. Without `--flip`, the
+ *   first rounds also start a child with an SDK (`--sdk`), for the report of the cost of a span with an SDK.
  * - `node bench/trace-cost.ts verdict <folder>` reads each `records.jsonl` in the folder and its folders. The margin
  *   comes from the variable `TRACE_MARGIN`, a ratio above 1 and at most the claim 1.02. Without it, the read only
  *   reports, and it prints the margin of 5 jobs or more.
@@ -17,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gateLine, writeGateLine } from "@mark1russell7/rigor-bench";
 import { benchEnv } from "@mark1russell7/rigor-bench/fresh";
-import { TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin } from "./trace-cost-gate.ts";
+import { sdkCost, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin } from "./trace-cost-gate.ts";
 
 const CHILD = fileURLToPath(new URL("./trace-cost-child.ts", import.meta.url));
 const run = promisify(execFile);
@@ -50,6 +51,10 @@ async function measure(job: string, rounds: number, flip: boolean): Promise<void
       line(JSON.stringify({ record: "pair", job, pair: "trace", ...(records["candidate"] as object) }));
       line(JSON.stringify({ record: "pair", job, pair: "aa", ...(records["aa"] as object) }));
       line(JSON.stringify({ record: "calls", job, case: name, round: global, calls: records["calls"] }));
+      if (flip || round >= TRACE_SDK_ROUNDS) continue;
+      // The cost with an SDK: a report with no claim
+      const sdk = lastJson((await run(process.execPath, [...argv, "--sdk"], { maxBuffer: 1 << 20 })).stdout);
+      line(JSON.stringify({ record: "sdk", job, ...(sdk["candidate"] as object), calls: sdk["calls"] }));
     }
   }
   line(JSON.stringify({ record: "env", job, flip, env: benchEnv() }));
@@ -69,7 +74,8 @@ function linesIn(folder: string): unknown[] {
 
 /** This function reads the jobs of a folder against the margin, prints the read and sets the exit code. */
 function verdict(folder: string): void {
-  const jobs = traceJobs(linesIn(folder));
+  const lines = linesIn(folder);
+  const jobs = traceJobs(lines);
   const margin = traceMargin(process.env["TRACE_MARGIN"]);
   const read = traceCostRead(jobs, margin);
   const summary = process.env["GITHUB_STEP_SUMMARY"];
@@ -78,6 +84,12 @@ function verdict(folder: string): void {
     line(`job ${item.job}, ${item.case}: trace / no trace ${item.ratio.toFixed(4)}, A/A ${item.aaRatio?.toFixed(4) ?? "none"}, ${item.rounds} rounds`);
     rows.push(`| ${item.job} | ${item.case} | ${item.ratio.toFixed(4)} | ${item.aaRatio?.toFixed(4) ?? "none"} | ${item.rounds} |`);
   }
+  const sdkRows = ["| Case | With an SDK / no trace | ns for each statement | Rounds |", "| --- | --- | --- | --- |"];
+  for (const item of sdkCost(lines)) {
+    line(JSON.stringify({ record: "sdk cost", ...item }));
+    sdkRows.push(`| ${item.case} | ${item.ratio.toFixed(4)} | ${item.nanoseconds.toFixed(0)} | ${item.rounds} |`);
+  }
+  if (summary !== undefined) appendFileSync(summary, `The cost of a span with an SDK (a report, with no claim):\n\n${sdkRows.join("\n")}\n\n`);
   const derived = read.derived === undefined ? undefined : Math.exp(read.derived.limit);
   line(JSON.stringify({ record: "run limit", jobs: jobs.length, derived: read.derived, ratio: derived }));
   if (summary !== undefined) appendFileSync(summary, `${rows.join("\n")}\n\nThe run limit of ${jobs.length} jobs: ${derived?.toFixed(4) ?? "none (fewer than 5 jobs)"}. The claim: at most ${TRACE_CLAIM}.\n\n`);

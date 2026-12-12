@@ -5,7 +5,7 @@
 import { firstArm, type PairedTime } from "@mark1russell7/rigor-bench";
 import { mulberry32, seedOf } from "@mark1russell7/rigor-generators";
 import { describe, expect, it } from "vitest";
-import { MIN_TRACE_JOBS, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, traceCostRead, traceJobs, traceMargin, type TraceRecordLine } from "./trace-cost-gate.ts";
+import { MIN_TRACE_JOBS, sdkCost, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, traceCostRead, traceJobs, traceMargin, type TraceRecordLine } from "./trace-cost-gate.ts";
 
 /** This function gives the record lines of `jobs` jobs with the trace at `ratio`, and a noise of `noise` on a log scale. */
 function lines(jobs: number, ratio: number, noise: number, seed: string): TraceRecordLine[] {
@@ -61,6 +61,24 @@ describe("traceCostRead", () => {
     expect(jobs.map((job) => [job.job, job.candidate.length, job.aa.length])).toEqual([
       ["1", TRACE_ROUNDS * TRACE_CASES.length, TRACE_ROUNDS * TRACE_CASES.length],
       ["2", TRACE_ROUNDS * TRACE_CASES.length, TRACE_ROUNDS * TRACE_CASES.length],
+    ]);
+  });
+});
+
+describe("sdkCost", () => {
+  it("gives the median ratio and the nanoseconds of a span for each case, and leaves out each other line", () => {
+    const lines = [
+      { record: "sdk", job: "1", case: "get", round: 0, first: "a", a: 10, b: 15, calls: 5000 },
+      { record: "sdk", job: "1", case: "get", round: 1, first: "b", a: 10, b: 16, calls: 5000 },
+      { record: "sdk", job: "2", case: "get", round: 2, first: "a", a: 10, b: 17, calls: 5000 },
+      { record: "sdk", job: "1", case: "all", round: 0, first: "a", a: 10, b: 12, calls: 1000 },
+      { record: "pair", job: "1", pair: "trace", case: "get", round: 0, first: "a", a: 10, b: 99 },
+      { record: "sdk", job: "1", case: "get", round: 3, first: "a", a: 0, b: 1, calls: 10 },
+      null,
+    ];
+    expect(sdkCost(lines)).toEqual([
+      { case: "get", ratio: 1.6, nanoseconds: 1200, rounds: 3 },
+      { case: "all", ratio: 1.2, nanoseconds: 2000, rounds: 1 },
     ]);
   });
 });

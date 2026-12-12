@@ -13,6 +13,7 @@
  * - The margin is at most the claim `TRACE_CLAIM`: the trace adds under 2 % to a prepared read.
  */
 import { caseRatios, notSlowerVerdict, runLimit, type JobRecords, type NotSlowerVerdict, type PairedTime, type RunLimit } from "@mark1russell7/rigor-bench";
+import { median } from "@mark1russell7/rigor-statistics";
 
 /** The cases of the gate: a point read by the key, and a range read of 10 rows. */
 export const TRACE_CASES = ["get", "all"] as const;
@@ -31,6 +32,9 @@ export const TRACE_STEPS = 10;
 
 /** The rounds of each job: the last look of `GATE_LOOKS`. */
 export const TRACE_ROUNDS = 48;
+
+/** The rounds of each job that also start a child with an SDK, for the report of the cost of a span with an SDK. */
+export const TRACE_SDK_ROUNDS = 12;
 
 /** The fewest jobs that give a margin: the limit of a gate comes from 5 or more runs. */
 export const MIN_TRACE_JOBS = 5;
@@ -116,4 +120,31 @@ export function traceCostRead(jobs: readonly JobRecords[], margin: number | unde
   }
   const gate = margin === undefined ? undefined : notSlowerVerdict(jobs, { margin });
   return { ratios, derived, gate };
+}
+
+/** The cost of a span with an SDK in one case, over all jobs. It is a report, with no claim. */
+export interface SdkCost {
+  readonly case: string;
+  /** The median ratio of the time with a span over the time with no trace. */
+  readonly ratio: number;
+  /** The median time that a span adds to one statement, in nanoseconds. */
+  readonly nanoseconds: number;
+  readonly rounds: number;
+}
+
+/** This function gives the cost of a span with an SDK for each case, from the lines `sdk` of the records. */
+export function sdkCost(lines: readonly unknown[]): SdkCost[] {
+  const byCase = new Map<string, { ratios: number[]; nanoseconds: number[] }>();
+  for (const line of lines) {
+    if (typeof line !== "object" || line === null) continue;
+    const record = line as Readonly<Record<string, unknown>>;
+    const { a, b, calls } = record;
+    if (record["record"] !== "sdk" || typeof record["case"] !== "string" || typeof a !== "number" || typeof b !== "number" || typeof calls !== "number") continue;
+    if (!(a > 0 && b > 0 && calls > 0)) continue;
+    const item = byCase.get(record["case"]) ?? { ratios: [], nanoseconds: [] };
+    item.ratios.push(b / a);
+    item.nanoseconds.push(((b - a) / calls) * 1e6);
+    byCase.set(record["case"], item);
+  }
+  return [...byCase].map(([name, item]) => ({ case: name, ratio: median(item.ratios), nanoseconds: median(item.nanoseconds), rounds: item.ratios.length }));
 }

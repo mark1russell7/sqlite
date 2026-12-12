@@ -1,6 +1,6 @@
 /**
  * A paired child of the trace-cost gate (`trace-cost.ts`): `node bench/trace-cost-child.ts --case <case> --round <n>
- * --offset <n> --steps <n> [--flip]`.
+ * --offset <n> --steps <n> [--flip | --sdk]`.
  *
  * The child writes a file of events. Then it opens three connections to the file, one for each source of a pair:
  *
@@ -13,6 +13,10 @@
  * on each source of a pair. Each sample is a burst of prepared reads on the same keys. With `--flip`, the trace of the
  * candidate waits a tenth of the time of a read at each statement. The flip shows one time that the gate blocks a cost.
  *
+ * With `--sdk`, the child registers an SDK of OpenTelemetry before the opens. The SDK is a context manager and a tracer
+ * provider. The provider has a batch processor and an exporter that drops each span. Each sample is in an active span that records, so each
+ * read of the candidate makes a span. This gives the cost of a span with an SDK. It is a report, with no claim.
+ *
  * The last line on the standard output is `{ "candidate": PairedTime, "aa": PairedTime, "calls": n, "check": n }`.
  */
 import { mkdtempSync, rmSync } from "node:fs";
@@ -21,6 +25,9 @@ import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { CHILD_SOURCES, pairedChild, type ChildSource } from "@mark1russell7/rigor-bench";
+import { context, trace as otelTrace, type Context } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import { BatchSpanProcessor, TracerProvider, type SpanExporter } from "@opentelemetry/sdk-trace";
 import { mulberry32, seedOf } from "@mark1russell7/rigor-generators";
 import { openDatabase } from "../src/database.ts";
 import { sqliteTrace } from "../src/otel.ts";
@@ -35,6 +42,7 @@ const { values } = parseArgs({
     offset: { type: "string" },
     steps: { type: "string" },
     flip: { type: "boolean", default: false },
+    sdk: { type: "boolean", default: false },
   },
 });
 const name = values.case as TraceCase | undefined;
@@ -44,6 +52,21 @@ const steps = Number(values.steps);
 if (name === undefined || !TRACE_CASES.includes(name)) throw new RangeError(`--case is one of ${TRACE_CASES.join(", ")}, not ${String(values.case)}.`);
 if (![round, offset, steps].every((value) => Number.isSafeInteger(value) && value >= 0) || steps < 1) {
   throw new RangeError("--round and --offset need a whole number of 0 or more, and --steps a whole number above 0.");
+}
+if (values.flip && values.sdk) throw new RangeError("Give --flip or --sdk, not the two.");
+
+/** An exporter that drops each span: the cost of the network is not a cost of this package. */
+const DROP: SpanExporter = {
+  export: (_spans, done) => done({ code: 0 }),
+  shutdown: async () => {},
+};
+
+/** The context of each sample: the root context, or with `--sdk` a context with an active span that records. */
+let active: Context = context.active();
+if (values.sdk) {
+  context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  otelTrace.setGlobalTracerProvider(new TracerProvider({ spanProcessors: [new BatchSpanProcessor({ exporter: DROP })] }));
+  active = otelTrace.setSpan(context.active(), otelTrace.getTracer("trace-cost").startSpan("sample"));
 }
 
 /** The SQL text of each case: a point read by the key, and a range read of 10 rows. */
@@ -128,9 +151,9 @@ const child = await pairedChild({
   offset,
   steps,
   sample: {
-    base: async () => burst("base", calls),
-    candidate: async () => burst("candidate", calls),
-    copy: async () => burst("copy", calls),
+    base: async () => context.with(active, () => burst("base", calls)),
+    candidate: async () => context.with(active, () => burst("candidate", calls)),
+    copy: async () => context.with(active, () => burst("copy", calls)),
   },
 });
 
