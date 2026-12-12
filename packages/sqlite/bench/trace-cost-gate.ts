@@ -1,0 +1,150 @@
+/**
+ * The read of the trace-cost gate (roadmap SQ-30). It reads the time that the trace of `sqliteTrace()` adds to a
+ * prepared read, in a process with no SDK of OpenTelemetry.
+ *
+ * Each job of CI starts a paired child (`trace-cost-child.ts`) for each case and round. The child gives two records.
+ * The candidate pair has a connection with no trace and a connection with the trace. The A/A pair has two connections
+ * with no trace.
+ *
+ * - Without a margin, the read only reports. It gives the ratio of each case in each job. With 5 jobs or more, it also
+ *   gives the margin of the jobs. This margin is `runLimit()` over the worst log ratio of each job: the worst value plus
+ *   the range.
+ * - With a margin, the read gives the claim "the trace is not slower by more than the margin" of `notSlowerVerdict()`.
+ * - The margin is at most the claim `TRACE_CLAIM`: the trace adds under 2 % to a prepared read.
+ */
+import { caseRatios, notSlowerVerdict, runLimit, type JobRecords, type NotSlowerVerdict, type PairedTime, type RunLimit } from "@mark1russell7/rigor-bench";
+import { median } from "@mark1russell7/rigor-statistics";
+
+/** The cases of the gate: a point read by the key, and a range read of 10 rows. */
+export const TRACE_CASES = ["get", "all"] as const;
+
+/** A case of the gate. */
+export type TraceCase = (typeof TRACE_CASES)[number];
+
+/** The count of events in the file of each child. */
+export const TRACE_EVENTS = 10_000;
+
+/** The time of one sample on the base, in milliseconds. The child sets the count of reads of a sample from it. */
+export const TRACE_SAMPLE_MS = 10;
+
+/** The steps of each child. Each step gives each source of each pair 2 samples. */
+export const TRACE_STEPS = 10;
+
+/** The rounds of each job: the last look of `GATE_LOOKS`. */
+export const TRACE_ROUNDS = 48;
+
+/** The rounds of each job that also start a child with an SDK, for the report of the cost of a span with an SDK. */
+export const TRACE_SDK_ROUNDS = 12;
+
+/** The fewest jobs that give a margin: the limit of a gate comes from 5 or more runs. */
+export const MIN_TRACE_JOBS = 5;
+
+/** The claim of the gate as a ratio: the trace with no SDK adds under 2 % to a prepared read. */
+export const TRACE_CLAIM = 1.02;
+
+/** The ratio of one case in one job: the time with the trace over the time with no trace. The A/A pair has a ratio too. */
+export interface TraceRatio {
+  readonly job: string;
+  readonly case: string;
+  readonly ratio: number;
+  readonly aaRatio: number | undefined;
+  readonly rounds: number;
+}
+
+/** The read of the gate over the jobs. */
+export interface TraceRead {
+  readonly ratios: readonly TraceRatio[];
+  /** The margin that the jobs give, on a log scale. It is `undefined` with fewer than 5 jobs. */
+  readonly derived: RunLimit | undefined;
+  /** The verdict of the claim. It is `undefined` when the read has no margin. */
+  readonly gate: NotSlowerVerdict | undefined;
+}
+
+/** One line of the records of a job: a record of the pair `trace` or of the pair `aa`. */
+export interface TraceRecordLine extends PairedTime {
+  readonly record: "pair";
+  readonly job: string;
+  readonly pair: "trace" | "aa";
+}
+
+/**
+ * This function reads the margin of the gate from its text: a ratio above 1 and at most `TRACE_CLAIM`. It gives the
+ * margin on a log scale. An empty text gives `undefined`: the read then only reports.
+ *
+ * @throws RangeError for a text that is not such a ratio. A margin above the claim does not hold the claim.
+ */
+export function traceMargin(text: string | undefined): number | undefined {
+  if (text === undefined || text.trim() === "") return undefined;
+  const ratio = Number(text);
+  if (!(Number.isFinite(ratio) && ratio > 1 && ratio <= TRACE_CLAIM)) {
+    throw new RangeError(`The margin is a ratio above 1 and at most the claim ${TRACE_CLAIM}, for example 1.01, not ${JSON.stringify(text)}.`);
+  }
+  return Math.log(ratio);
+}
+
+/** This function tells if a parsed line is a record of a pair. `caseRatios` checks each time again. */
+export function isTraceRecordLine(line: unknown): line is TraceRecordLine {
+  if (typeof line !== "object" || line === null) return false;
+  const record = line as Readonly<Record<string, unknown>>;
+  return record["record"] === "pair" && typeof record["job"] === "string" && (record["pair"] === "trace" || record["pair"] === "aa") && typeof record["round"] === "number";
+}
+
+/** This function gives the records of each job from the parsed lines of the record files. Other lines do not count. */
+export function traceJobs(lines: readonly unknown[]): JobRecords[] {
+  const jobs = new Map<string, { candidate: PairedTime[]; aa: PairedTime[] }>();
+  for (const line of lines) {
+    if (!isTraceRecordLine(line)) continue;
+    const job = jobs.get(line.job) ?? { candidate: [], aa: [] };
+    const time: PairedTime = { case: line.case, round: line.round, first: line.first, a: line.a, b: line.b };
+    (line.pair === "trace" ? job.candidate : job.aa).push(time);
+    jobs.set(line.job, job);
+  }
+  return [...jobs].map(([job, records]) => ({ job, ...records }));
+}
+
+/**
+ * This function gives the read of the gate over the jobs.
+ *
+ * @param margin - The margin of the claim on a log scale, from `traceMargin`. Without it, the read only reports.
+ */
+export function traceCostRead(jobs: readonly JobRecords[], margin: number | undefined): TraceRead {
+  const ratios: TraceRatio[] = [];
+  for (const job of jobs) {
+    const aa = new Map(caseRatios(job.aa).map((item) => [item.case, item.ratio]));
+    for (const item of caseRatios(job.candidate)) ratios.push({ job: job.job, case: item.case, ratio: item.ratio, aaRatio: aa.get(item.case), rounds: item.rounds });
+  }
+  let derived: RunLimit | undefined;
+  if (jobs.length >= MIN_TRACE_JOBS) {
+    const worst = jobs.map((job) => Math.max(...ratios.filter((item) => item.job === job.job).map((item) => Math.log(item.ratio))));
+    derived = runLimit(worst, { digits: 4 });
+  }
+  const gate = margin === undefined ? undefined : notSlowerVerdict(jobs, { margin });
+  return { ratios, derived, gate };
+}
+
+/** The cost of a span with an SDK in one case, over all jobs. It is a report, with no claim. */
+export interface SdkCost {
+  readonly case: string;
+  /** The median ratio of the time with a span over the time with no trace. */
+  readonly ratio: number;
+  /** The median time that a span adds to one statement, in nanoseconds. */
+  readonly nanoseconds: number;
+  readonly rounds: number;
+}
+
+/** This function gives the cost of a span with an SDK for each case, from the lines `sdk` of the records. */
+export function sdkCost(lines: readonly unknown[]): SdkCost[] {
+  const byCase = new Map<string, { ratios: number[]; nanoseconds: number[] }>();
+  for (const line of lines) {
+    if (typeof line !== "object" || line === null) continue;
+    const record = line as Readonly<Record<string, unknown>>;
+    const { a, b, calls } = record;
+    if (record["record"] !== "sdk" || typeof record["case"] !== "string" || typeof a !== "number" || typeof b !== "number" || typeof calls !== "number") continue;
+    if (!(a > 0 && b > 0 && calls > 0)) continue;
+    const item = byCase.get(record["case"]) ?? { ratios: [], nanoseconds: [] };
+    item.ratios.push(b / a);
+    item.nanoseconds.push(((b - a) / calls) * 1e6);
+    byCase.set(record["case"], item);
+  }
+  return [...byCase].map(([name, item]) => ({ case: name, ratio: median(item.ratios), nanoseconds: median(item.nanoseconds), rounds: item.ratios.length }));
+}

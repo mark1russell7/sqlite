@@ -1,0 +1,150 @@
+# The trace-cost gate of the home (packages/sqlite/bench, roadmap SQ-30). The trace of sqliteTrace() asks for the active
+# span at each statement. In a process with no SDK of OpenTelemetry, it makes no span. The gate holds the cost of that
+# path: the trace adds under 2 % to a prepared read.
+#
+# Each job starts a paired child of rigor-bench for each case and round. The child opens three connections to one file:
+# a connection with no trace (the base), a connection with the trace (the candidate) and a second connection with no
+# trace (the copy, for the A/A pair). It takes the samples of the three in turn. The verdict job reads the jobs with
+# notSlowerVerdict of rigor-bench against TRACE_MARGIN. Time on a shared computer tells nothing, so the gate runs in CI
+# only.
+#
+# ci.yml calls this workflow, so the check CI OK of the ruleset needs it. The job changes examines the changed files of a
+# pull request. The gate runs only when the read path, the bench, the lock file or this file changed. A push or a
+# release does not repeat it. The schedule runs it on main each week, because a new Node.js can change the cost.
+name: Trace cost
+
+on:
+  workflow_call:
+  # A person starts a run on a branch: gh workflow run trace-cost.yml --ref <branch> -f flip=true
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: The count of rounds of each job, an even number. Each round starts one child for each case.
+        default: "48"
+      flip:
+        description: The trace of the candidate waits a tenth of the time of a read at each statement. The gate must then block.
+        type: boolean
+        default: false
+  schedule:
+    - cron: "16 7 * * 4"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trace-cost-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # release.yml calls ci.yml with only "contents: read". Thus this job reads the changed files with git, not with the
+  # API of pull requests.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Examine the changed files
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          WORKFLOW: ${{ github.workflow }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # A manual run of this file and the weekly run always run the gate
+          if [ "$EVENT" = schedule ] || { [ "$EVENT" = workflow_dispatch ] && [ "$WORKFLOW" = "Trace cost" ]; }; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "A push or a release does not repeat the trace-cost gate. The pull request of the change ran it." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(git diff --name-only "$BASE" "$GITHUB_SHA")"
+          if echo "$files" | grep -qxE 'packages/sqlite/src/(trace|otel|database|node-sqlite|faults)\.ts|packages/sqlite/bench/trace-cost.*|packages/sqlite/package\.json|pnpm-lock\.yaml|\.github/workflows/trace-cost\.yml'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No file of the read path, the bench, the lock file or the workflow changed, so the trace-cost gate did not run." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  measure:
+    name: Trace cost (job ${{ matrix.job }})
+    needs: changes
+    if: ${{ needs.changes.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # The runners are shared by all repositories of the account (the rule runner-budget)
+      max-parallel: 3
+      matrix:
+        # The limit of a gate comes from 5 runs or more
+        job: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mark1russell7/template/.github/actions/setup-pnpm@cc6c02cb62d834ef9036de086c93cd8b23f15c7e # main
+      # One Node.js for each run: the margin comes from the jobs of this Node.js and its SQLite
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: pnpm
+      - uses: mark1russell7/template/.github/actions/pnpm-install@cc6c02cb62d834ef9036de086c93cd8b23f15c7e # main
+      - name: Measure the cost of the trace on this runner
+        env:
+          JOB: ${{ matrix.job }}
+          ROUNDS: ${{ inputs.rounds || '48' }}
+          FLIP: ${{ inputs.flip && '--flip' || '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/trace-cost"
+          # $FLIP is empty or --flip, so it has no quotes
+          node --disable-warning=ExperimentalWarning packages/sqlite/bench/trace-cost.ts measure "$JOB" "$ROUNDS" $FLIP | tee "$RUNNER_TEMP/trace-cost/records.jsonl"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: trace-cost-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.job }}
+          path: ${{ runner.temp }}/trace-cost/
+          if-no-files-found: error
+          retention-days: 90
+
+  verdict:
+    needs: [changes, measure]
+    if: ${{ !cancelled() && needs.changes.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mark1russell7/template/.github/actions/setup-pnpm@cc6c02cb62d834ef9036de086c93cd8b23f15c7e # main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: pnpm
+      - uses: mark1russell7/template/.github/actions/pnpm-install@cc6c02cb62d834ef9036de086c93cd8b23f15c7e # main
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: trace-cost-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/trace-cost
+      - name: Read the cost of the trace over the five jobs
+        env:
+          # The margin is a ratio of times, trace over no trace, at most the claim 1.02. To set it again, empty
+          # TRACE_MARGIN: the read then prints the margin of the jobs (the worst log ratio plus the spread of the jobs).
+          # 1.0165 is the run limit of 5 jobs of 48 rounds in run 48941763541: the worst job 1.0114, the spread 0.0050.
+          TRACE_MARGIN: "1.0165"
+        run: node packages/sqlite/bench/trace-cost.ts verdict "$RUNNER_TEMP/trace-cost"

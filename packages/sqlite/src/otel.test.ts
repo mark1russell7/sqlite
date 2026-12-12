@@ -4,8 +4,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { StatementSync } from "node:sqlite";
 import { captureTelemetry } from "@mark1russell7/rigor-testkit/otel";
-import { context, SpanKind, SpanStatusCode } from "@opentelemetry/api";
+import { context, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -128,10 +129,67 @@ describe("sqliteTrace", () => {
     holder.close();
   });
 
+  it("gives the name of the database as db.namespace to each statement and transaction span, and refuses an empty name", async () => {
+    const db = openDatabase(":memory:", { trace: sqliteTrace({ tracer, namespace: "store" }) });
+    db.exec("CREATE TABLE t (x)");
+    tracer.startActiveSpan("job", (job) => {
+      transaction(db, () => db.prepare("INSERT INTO t VALUES (?)").run(1));
+      job.end();
+    });
+    const spans = (await capture.spans()).filter((span) => span.name !== "job");
+    expect(spans.map((span) => span.name)).toEqual(["BEGIN IMMEDIATE", "INSERT t", "COMMIT", "write transaction"]);
+    for (const span of spans) expect(span.attributes["db.namespace"]).toBe("store");
+    expect(() => sqliteTrace({ namespace: "" })).toThrow(RangeError);
+    db.close();
+  });
+
   it("makes no span with no SDK, and the statements still give their rows", () => {
     const db = openDatabase(":memory:", { trace: sqliteTrace() });
     db.exec("CREATE TABLE t (x); INSERT INTO t VALUES (1)");
     expect(transaction(db, () => db.prepare("SELECT x FROM t").all())).toEqual([{ x: 1 }]);
+    db.close();
+  });
+});
+
+describe("sqliteTrace on the global tracer provider", () => {
+  it("keeps the methods of the driver on a statement when no SDK is registered, so a run of it has no cost", async () => {
+    trace.disable();
+    const db = openDatabase(":memory:", { trace: sqliteTrace() });
+    db.exec("CREATE TABLE t (x); INSERT INTO t VALUES (1)");
+    const statement = db.prepare("SELECT x FROM t");
+    for (const name of ["run", "get", "all", "iterate"] as const) {
+      expect(Object.hasOwn(statement, name)).toBe(false);
+      expect(statement[name]).toBe(StatementSync.prototype[name]);
+    }
+    tracer.startActiveSpan("request", (request) => {
+      expect(statement.all()).toEqual([{ x: 1 }]);
+      request.end();
+    });
+    expect(byName(await capture.spans(), "SELECT t")).toEqual([]);
+    db.close();
+  });
+
+  it("gives spans to a statement prepared after an SDK is registered, and none to a statement prepared before", async () => {
+    trace.disable();
+    const db = openDatabase(":memory:", { trace: sqliteTrace() });
+    db.exec("CREATE TABLE t (x); INSERT INTO t VALUES (1)");
+    const early = db.prepare("SELECT x FROM t");
+    const unregister = capture.register();
+    try {
+      const late = db.prepare("SELECT x AS y FROM t");
+      tracer.startActiveSpan("request", (request) => {
+        early.get();
+        late.get();
+        request.end();
+      });
+    } finally {
+      unregister();
+    }
+    const spans = await capture.spans();
+    const [request] = byName(spans, "request");
+    const selects = byName(spans, "SELECT t");
+    expect(selects).toHaveLength(1);
+    expect(parentOf(selects[0])).toBe(request?.spanContext().spanId);
     db.close();
   });
 });

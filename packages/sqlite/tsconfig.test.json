@@ -19,6 +19,7 @@
     "crash/**/*",
     "scale/**/*",
     "compare/**/*",
+    "bench/**/*",
     "power/**/*"
   ],
   "exclude": []
