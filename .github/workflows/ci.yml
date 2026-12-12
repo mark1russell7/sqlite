@@ -26,12 +26,12 @@ defaults:
 
 jobs:
   ci:
-    uses: mark1russell7/template/.github/workflows/reusable-ci.yml@07b6c23e2b9df1b144b41e230bf37f70a1f86c2c # main
+    uses: mark1russell7/template/.github/workflows/reusable-ci.yml@97e6072556859691d529b1d8ad7b52d7227e1eda # main
 
   # The tests on Node.js 22.13, the first Node.js with node:sqlite and no flag.
   # The job ci runs the other scripts on Node.js 26.
   oldest-node:
-    uses: mark1russell7/template/.github/workflows/reusable-ci.yml@07b6c23e2b9df1b144b41e230bf37f70a1f86c2c # main
+    uses: mark1russell7/template/.github/workflows/reusable-ci.yml@97e6072556859691d529b1d8ad7b52d7227e1eda # main
     with:
       node-versions: '["22.13"]'
       scripts: test
@@ -152,7 +152,7 @@ jobs:
       # The same browser and the same check as reusable-pages.yml
       - name: Install the browser of the site check
         run: npm install --prefix "$RUNNER_TEMP/site-check-playwright" --no-save --no-package-lock --no-audit --no-fund playwright-core@1.64.1
-      - uses: mark1russell7/template/.github/actions/setup-playwright@07b6c23e2b9df1b144b41e230bf37f70a1f86c2c # main
+      - uses: mark1russell7/template/.github/actions/setup-playwright@97e6072556859691d529b1d8ad7b52d7227e1eda # main
         with:
           command: ${{ runner.temp }}/site-check-playwright/node_modules/.bin/playwright-core
           browsers: chromium
@@ -162,7 +162,7 @@ jobs:
   # The site of .github/site.json: the build, the site check and the probe, with no deploy (CI.md of the
   # template, "The site config"). The Pages workflow deploys the same site from main.
   site:
-    uses: mark1russell7/template/.github/workflows/reusable-pages-check.yml@07b6c23e2b9df1b144b41e230bf37f70a1f86c2c # main
+    uses: mark1russell7/template/.github/workflows/reusable-pages-check.yml@97e6072556859691d529b1d8ad7b52d7227e1eda # main
     permissions:
       contents: read
 
