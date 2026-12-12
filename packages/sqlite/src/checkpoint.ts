@@ -6,12 +6,24 @@
 import type { SqlConnection } from "./connection.ts";
 import { isInTransaction } from "./probe.ts";
 
-/** The modes of `PRAGMA wal_checkpoint`. `TRUNCATE` also makes the log file empty. */
-export type CheckpointMode = "PASSIVE" | "FULL" | "RESTART" | "TRUNCATE";
+/**
+ * The modes of `PRAGMA wal_checkpoint`. `TRUNCATE` also makes the log file empty. `NOOP` copies no page: it only reads the
+ * counts of the log. It needs SQLite `NOOP_CHECKPOINT_SQLITE` or newer.
+ */
+export type CheckpointMode = "PASSIVE" | "FULL" | "RESTART" | "TRUNCATE" | "NOOP";
 
-const CHECKPOINT_MODES: readonly CheckpointMode[] = ["PASSIVE", "FULL", "RESTART", "TRUNCATE"];
+const CHECKPOINT_MODES: readonly CheckpointMode[] = ["PASSIVE", "FULL", "RESTART", "TRUNCATE", "NOOP"];
 
-/** The result of a checkpoint. A database that is not in WAL mode gives -1 for each count. */
+/**
+ * This value is the first version of SQLite with the mode `NOOP`. An older SQLite does a `PASSIVE` checkpoint for a mode
+ * that it does not know. Thus a read of the counts on it copies the pages of the log.
+ */
+export const NOOP_CHECKPOINT_SQLITE = "3.51.0";
+
+/**
+ * The result of a checkpoint. A database that is not in WAL mode gives -1 for each count. When a different connection does a
+ * checkpoint at the same time, the result has `busy`, and the counts are sometimes -1.
+ */
 export interface Checkpointed {
   /** This value is true when a different connection stopped the checkpoint before its end. */
   readonly busy: boolean;
@@ -51,12 +63,38 @@ export function checkPages(pages: number): number {
 /** The part of a connection that a checkpoint uses. */
 export type CheckpointDatabase = Pick<SqlConnection, "prepare" | "isTransaction">;
 
+/** The part of a connection that `hasNoopCheckpoint` uses. */
+export type VersionDatabase = Pick<SqlConnection, "prepare">;
+
+/** This function gives the parts of a version text as numbers, for example `[3, 51, 0]` for `3.51.0`. */
+const versionParts = (text: string): readonly number[] => text.split(".").map((part) => Number.parseInt(part, 10) || 0);
+
+/**
+ * This function tells if the SQLite of a connection has the checkpoint mode `NOOP`. Only a connection with it reads
+ * the counts of the log with no copy of pages.
+ *
+ * @param db - The connection.
+ */
+export function hasNoopCheckpoint(db: VersionDatabase): boolean {
+  const row = db.prepare("SELECT sqlite_version() AS version").get() as { version?: unknown } | undefined;
+  const have = versionParts(String(row?.version ?? "0"));
+  const need = versionParts(NOOP_CHECKPOINT_SQLITE);
+  for (let index = 0; index < need.length; index += 1) {
+    const difference = (have[index] ?? 0) - (need[index] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return true;
+}
+
 /**
  * This function does a checkpoint of the write-ahead log, and gives its result.
  *
  * Before a copy of the database file, use `TRUNCATE`: then the file has each commit, and the log is empty. When the
  * result has `busy`, a different connection had the file, and the file can lack the last commits. SQLite refuses a
  * checkpoint in a transaction, so the function throws there.
+ *
+ * The mode `NOOP` copies no page. It gives the pages of the log and the pages that a checkpoint copied already.
+ * Thus `log - checkpointed` is the count of pages that wait for a copy. On a SQLite with no `NOOP`, the function throws.
  *
  * @param db - The connection.
  * @param mode - The mode of `PRAGMA wal_checkpoint`. The default is `PASSIVE`: it does not wait for other connections.
@@ -66,6 +104,9 @@ export function checkpoint(db: CheckpointDatabase, mode: CheckpointMode = "PASSI
     throw new RangeError(`The checkpoint mode must be one of ${CHECKPOINT_MODES.join(", ")}, not ${String(mode)}.`);
   }
   if (isInTransaction(db)) throw new Error("A checkpoint cannot run in a transaction. Run it after the transaction.");
+  if (mode === "NOOP" && !hasNoopCheckpoint(db)) {
+    throw new Error(`The checkpoint mode NOOP needs SQLite ${NOOP_CHECKPOINT_SQLITE} or newer. An older SQLite copies the log for it.`);
+  }
   const row = db.prepare(`PRAGMA wal_checkpoint(${mode})`).get() as { busy?: unknown; log?: unknown; checkpointed?: unknown } | undefined;
   return { busy: Number(row?.busy ?? 0) !== 0, log: Number(row?.log ?? -1), checkpointed: Number(row?.checkpointed ?? -1) };
 }

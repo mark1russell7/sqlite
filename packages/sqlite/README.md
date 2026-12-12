@@ -278,10 +278,24 @@ if (busy) throw new Error("A different connection has the file. The copy can lac
 copyFileSync("app.db", "backup/app.db");
 ```
 
-- The modes are `PASSIVE` (the default), `FULL`, `RESTART` and `TRUNCATE`. `TRUNCATE` also makes the WAL file empty.
+- The modes are `PASSIVE` (the default), `FULL`, `RESTART`, `TRUNCATE` and `NOOP`. `TRUNCATE` also makes the WAL file empty.
 - `busy` is true when a different connection stopped the checkpoint before its end.
 - A database that is not in WAL mode gives `-1` for each count.
 - SQLite refuses a checkpoint in a transaction, so the function throws there.
+
+The mode `NOOP` copies no page. It only reads the counts: `log - checkpointed` is the count of pages that wait for a copy. A writer uses it to wait while a checkpoint in a different thread catches up:
+
+```ts
+import { checkpoint, hasNoopCheckpoint } from "@mark1russell7/sqlite";
+
+if (hasNoopCheckpoint(db)) {
+  const { busy, log, checkpointed } = checkpoint(db, "NOOP");
+  const waiting = busy ? undefined : log - checkpointed;
+}
+```
+
+- `NOOP` needs SQLite 3.51.0 or newer (`NOOP_CHECKPOINT_SQLITE`). An older SQLite does a `PASSIVE` checkpoint for a mode that it does not know, so the function throws there.
+- When a different connection does a checkpoint at the same time, `busy` is true, and the counts are sometimes `-1`.
 
 ## The clear of a database
 

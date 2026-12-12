@@ -2,7 +2,7 @@ import { accessSync, chmodSync, constants, existsSync, mkdtempSync, rmSync, stat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkpoint } from "./checkpoint.ts";
+import { checkpoint, hasNoopCheckpoint, NOOP_CHECKPOINT_SQLITE, type CheckpointDatabase } from "./checkpoint.ts";
 import { openDatabase } from "./database.ts";
 
 let folder: string;
@@ -145,6 +145,44 @@ describe("checkpoint on a WAL file", () => {
     expect(passive.checkpointed).toBe(passive.log);
     expect(checkpoint(db, "TRUNCATE")).toEqual({ busy: false, log: 0, checkpointed: 0 });
     expect(statSync(`${path}-wal`).size).toBe(0);
+    db.close();
+  });
+});
+
+describe("the checkpoint mode NOOP", () => {
+  // A connection that gives only a version of SQLite, and is in no transaction.
+  const sqliteOf = (version: string): CheckpointDatabase => ({ isTransaction: false, prepare: () => ({ get: () => ({ version }) }) }) as unknown as CheckpointDatabase;
+
+  it("knows the first SQLite with the mode", () => {
+    expect(["2.99.99", "3.9.0", "3.50.4"].map((version) => hasNoopCheckpoint(sqliteOf(version)))).toEqual([false, false, false]);
+    expect([NOOP_CHECKPOINT_SQLITE, "3.51.1", "3.53.4", "3.100.0", "4.0.0"].map((version) => hasNoopCheckpoint(sqliteOf(version)))).toEqual([true, true, true, true, true]);
+  });
+
+  it("refuses NOOP on an older SQLite, because that SQLite copies the log for it", () => {
+    expect(() => checkpoint(sqliteOf("3.50.4"), "NOOP")).toThrow(NOOP_CHECKPOINT_SQLITE);
+  });
+
+  it("reads the counts of the log, and copies no page", () => {
+    const db = openDatabase(join(folder, "noop.db"), { autocheckpointPages: 0 });
+    db.exec("CREATE TABLE t (v TEXT)");
+    for (let i = 0; i < 20; i += 1) db.prepare("INSERT INTO t VALUES (?)").run("x".repeat(3000));
+    if (!hasNoopCheckpoint(db)) {
+      // The SQLite of this Node.js has no NOOP, thus the read throws and does no PASSIVE checkpoint.
+      expect(() => checkpoint(db, "NOOP")).toThrow(NOOP_CHECKPOINT_SQLITE);
+      db.close();
+      return;
+    }
+    const waiting = checkpoint(db, "NOOP");
+    expect(waiting.busy).toBe(false);
+    expect(waiting.log).toBeGreaterThan(20);
+    expect(waiting.checkpointed).toBe(0);
+    expect(checkpoint(db, "NOOP")).toEqual(waiting);
+    const copied = checkpoint(db, "PASSIVE");
+    expect(copied).toEqual({ busy: false, log: waiting.log, checkpointed: waiting.log });
+    expect(checkpoint(db, "NOOP")).toEqual(copied);
+    // The next write after a full copy starts the log again from its first page.
+    db.prepare("INSERT INTO t VALUES (?)").run("y");
+    expect(checkpoint(db, "NOOP").log).toBeLessThan(waiting.log);
     db.close();
   });
 });

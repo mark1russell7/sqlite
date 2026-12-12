@@ -54,6 +54,7 @@ type MarkLog: build/fold-snapshot.d.ts#MarkLog
 type MigrateOptions: build/migrate.d.ts#MigrateOptions
 type Migrated: build/migrate.d.ts#Migrated
 Migration: build/index.d.ts#Migration
+NOOP_CHECKPOINT_SQLITE: build/checkpoint.d.ts#NOOP_CHECKPOINT_SQLITE
 type Nested: build/transaction.d.ts#Nested
 type Newer: build/migrate.d.ts#Newer
 type OpenOptions: build/database.d.ts#OpenOptions
@@ -102,6 +103,7 @@ type TransactionFacts: build/trace.d.ts#TransactionFacts
 type TransactionOptions: build/transaction.d.ts#TransactionOptions
 type UncheckedEventLog: build/checked-log.d.ts#UncheckedEventLog
 type UncheckedEventLogOptions: build/checked-log.d.ts#UncheckedEventLogOptions
+type VersionDatabase: build/checkpoint.d.ts#VersionDatabase
 WAL_BEHIND_PAGES: build/checkpoint-worker.d.ts#WAL_BEHIND_PAGES
 type WalMode: build/database.d.ts#WalMode
 type WasmConnection: build/wasm.d.ts#WasmConnection
@@ -119,6 +121,7 @@ eachStatement: build/statements.d.ts#eachStatement
 ensureProjection: build/projection.d.ts#ensureProjection
 eventLog: build/event-log.d.ts#eventLog
 foldSnapshot: build/fold-snapshot.d.ts#foldSnapshot
+hasNoopCheckpoint: build/checkpoint.d.ts#hasNoopCheckpoint
 listRecoveries: build/checked-log.d.ts#listRecoveries
 migrate: build/migrate.d.ts#migrate
 openCheckedEventLog: build/checked-log.d.ts#openCheckedEventLog
@@ -426,7 +429,7 @@ export type AutocheckpointDatabase = Pick<SqlConnection, "exec">;
 export type CheckpointDatabase = Pick<SqlConnection, "prepare" | "isTransaction">;
 
 ### build/checkpoint.d.ts#CheckpointMode
-export type CheckpointMode = "PASSIVE" | "FULL" | "RESTART" | "TRUNCATE";
+export type CheckpointMode = "PASSIVE" | "FULL" | "RESTART" | "TRUNCATE" | "NOOP";
 
 ### build/checkpoint.d.ts#Checkpointed
 export interface Checkpointed {
@@ -435,8 +438,17 @@ export interface Checkpointed {
   readonly checkpointed: number;
 }
 
+### build/checkpoint.d.ts#NOOP_CHECKPOINT_SQLITE
+export declare const NOOP_CHECKPOINT_SQLITE = "3.51.0";
+
+### build/checkpoint.d.ts#VersionDatabase
+export type VersionDatabase = Pick<SqlConnection, "prepare">;
+
 ### build/checkpoint.d.ts#checkpoint
 export declare function checkpoint(db: CheckpointDatabase, mode?: CheckpointMode): Checkpointed;
+
+### build/checkpoint.d.ts#hasNoopCheckpoint
+export declare function hasNoopCheckpoint(db: VersionDatabase): boolean;
 
 ### build/checkpoint.d.ts#setAutocheckpoint
 export declare function setAutocheckpoint(db: AutocheckpointDatabase, pages: number): void;
