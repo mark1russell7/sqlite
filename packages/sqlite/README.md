@@ -506,8 +506,10 @@ transaction(db, () => db.prepare("INSERT INTO events (body) VALUES (?)").run(bod
 
 - Each statement gets a CLIENT span. The span is a child of the active span, with a name, for example `INSERT events`.
 - The attributes are `db.system.name`, `db.operation.name`, `db.collection.name` and `db.query.summary`.
-- No attribute holds the SQL text, a literal of the text or a bound value.
+- The option `namespace` gives the attribute `db.namespace`: a name of the database, for example `sqliteTrace({ namespace: "store" })`. Do not give a path: a path can hold a user name.
+- No attribute holds the SQL text, a literal of the text or a bound value. The span has no `db.query.text`: SQLite can read a double-quoted name as a text value.
 - A statement with no active span that records gets no span. With no SDK, the cost of a statement is one check.
+- A speed gate holds this cost in CI: with no SDK, the trace adds under 2 % to a prepared read. The workflow `trace-cost.yml` reads 5 jobs with `notSlowerVerdict` of rigor-bench.
 - Each transaction gets a CLIENT span, and its statements are children of that span.
 - A fault of SQLite sets the status ERROR. The attribute `error.type` is the kind of the fault, for example `busy`.
 - The span of `iterate` ends at the last row, at an error or at `return`.

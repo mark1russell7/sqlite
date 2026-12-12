@@ -765,6 +765,7 @@ export declare const SQLITE_TRACER = "@mark1russell7/sqlite";
 ### build/otel.d.ts#SqliteTraceOptions
 export interface SqliteTraceOptions {
   readonly tracer?: Tracer | undefined;
+  readonly namespace?: string | undefined;
 }
 
 ### build/otel.d.ts#sqliteTrace

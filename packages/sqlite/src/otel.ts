@@ -16,6 +16,12 @@ export const SQLITE_TRACER = "@mark1russell7/sqlite";
 export interface SqliteTraceOptions {
   /** This value is the tracer of the spans. The default is the tracer `@mark1russell7/sqlite` of the global provider. */
   readonly tracer?: Tracer | undefined;
+  /**
+   * This text is the attribute `db.namespace` of each span: the name of the database that the application gives. For
+   * example, it is `store` or the file name with no folder. It is the name at the open of the connection. The default is no
+   * attribute. Do not give a path with a home folder or a user name: each span holds the name.
+   */
+  readonly namespace?: string | undefined;
 }
 
 /** The first word of the operation of each kind of transaction. */
@@ -27,8 +33,9 @@ const BEGINS: Readonly<Record<TransactionFacts["kind"], string>> = {
 };
 
 /** This function gives the attributes of the span of a statement. */
-function statementAttributes(facts: StatementFacts): Attributes {
+function statementAttributes(facts: StatementFacts, namespace: string | undefined): Attributes {
   const attributes: Attributes = { "db.system.name": "sqlite" };
+  if (namespace !== undefined) attributes["db.namespace"] = namespace;
   if (facts.operation !== "") attributes["db.operation.name"] = facts.operation;
   if (facts.collection !== undefined) attributes["db.collection.name"] = facts.collection;
   if (facts.summary !== "") attributes["db.query.summary"] = facts.summary;
@@ -63,21 +70,27 @@ function parentRecords(): boolean {
  *
  * - Each statement gets a CLIENT span, a child of the active span. The name is the short name of the statement, for
  *   example `SELECT events`. The attributes are `db.system.name`, `db.operation.name`, `db.collection.name` and
- *   `db.query.summary`. No attribute holds the SQL text or a bound value.
+ *   `db.query.summary`, and `db.namespace` with the option `namespace`. No attribute holds the SQL text or a bound
+ *   value. The span has no `db.query.text`: a text can hold a literal, and SQLite can read a double-quoted name as a
+ *   text value.
  * - A statement with no active span that records gets no span. With no SDK, the cost of a statement is this one check.
  * - Each transaction gets a CLIENT span with its statements as children. The attribute `sqlite.transaction.kind` tells
  *   its kind, and `sqlite.transaction.commit` is false for a dry run.
  * - A fault of SQLite sets the status ERROR, with the kind of the fault as `error.type`, for example `busy` or `locked`.
  *
- * @param options - The tracer.
+ * @param options - The tracer and the name of the database.
  */
 export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
   const tracer = options.tracer ?? trace.getTracer(SQLITE_TRACER);
+  const namespace = options.namespace;
+  if (namespace !== undefined && (typeof namespace !== "string" || namespace === "")) {
+    throw new RangeError(`The namespace is a name that is not empty, not ${JSON.stringify(namespace)}.`);
+  }
   return {
     statement(facts: () => StatementFacts): StatementSpan | undefined {
       if (!parentRecords()) return undefined;
       const known = facts();
-      const span = tracer.startSpan(known.summary === "" ? "sqlite" : known.summary, { kind: SpanKind.CLIENT, attributes: statementAttributes(known) });
+      const span = tracer.startSpan(known.summary === "" ? "sqlite" : known.summary, { kind: SpanKind.CLIENT, attributes: statementAttributes(known, namespace) });
       return {
         end(error?: unknown): void {
           if (error !== undefined) fail(span, error);
@@ -94,6 +107,7 @@ export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
           kind: SpanKind.CLIENT,
           attributes: {
             "db.system.name": "sqlite",
+            ...(namespace === undefined ? {} : { "db.namespace": namespace }),
             "db.operation.name": BEGINS[facts.kind],
             "sqlite.transaction.kind": facts.kind,
             "sqlite.transaction.commit": facts.commit,

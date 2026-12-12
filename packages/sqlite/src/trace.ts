@@ -72,13 +72,16 @@ function define(target: object, name: PropertyKey, value: unknown): void {
   Object.defineProperty(target, name, { configurable: true, writable: true, enumerable: false, value });
 }
 
-/** This function does one call in the span of a statement. */
-function inSpan<T>(trace: SqlTrace, facts: () => StatementFacts, call: () => T): T {
+/**
+ * This function does one call of `method` on `target` in the span of a statement. With no span, it makes no closure:
+ * the cost of a statement with no span is the check of the trace and the call.
+ */
+function inSpan(trace: SqlTrace, facts: () => StatementFacts, method: Method, target: object, values: unknown[]): unknown {
   const span = trace.statement(facts);
-  if (span === undefined) return call();
-  let result: T;
+  if (span === undefined) return method.apply(target, values);
+  let result: unknown;
   try {
-    result = call();
+    result = method.apply(target, values);
   } catch (error) {
     span.end(error);
     throw error;
@@ -86,6 +89,9 @@ function inSpan<T>(trace: SqlTrace, facts: () => StatementFacts, call: () => T):
   span.end();
   return result;
 }
+
+/** A method of a connection or of a prepared statement. */
+type Method = (...values: unknown[]) => unknown;
 
 /** The part of an iterator that `iterate` gives. */
 interface RowIterator {
@@ -133,11 +139,11 @@ function traceStatement<S extends object>(statement: S, sql: string, trace: SqlT
   const text = typeof source === "string" ? source : sql;
   let known: StatementFacts | undefined;
   const facts = (): StatementFacts => (known ??= { ...statementFacts(text), batchSize: undefined });
-  const methods = statement as unknown as Record<string, ((...values: unknown[]) => unknown) | undefined>;
+  const methods = statement as unknown as Record<string, Method | undefined>;
   for (const name of RUN_METHODS) {
     const method = methods[name];
     if (typeof method !== "function") continue;
-    define(statement, name, (...values: unknown[]) => inSpan(trace, facts, () => method.apply(statement, values)));
+    define(statement, name, (...values: unknown[]) => inSpan(trace, facts, method, statement, values));
   }
   const iterate = methods["iterate"];
   if (typeof iterate === "function") {
@@ -179,13 +185,7 @@ export function traceConnection<D extends TraceableConnection>(db: D, trace: Sql
   define(db, "prepare", (sql: string, ...rest: unknown[]) =>
     traceStatement((prepare as (...values: unknown[]) => object).call(db, sql, ...rest), sql, trace),
   );
-  define(db, "exec", (sql: string, ...rest: unknown[]) =>
-    inSpan(
-      trace,
-      () => statementFacts(sql),
-      () => (exec as (...values: unknown[]) => unknown).call(db, sql, ...rest),
-    ),
-  );
+  define(db, "exec", (...values: unknown[]) => inSpan(trace, () => statementFacts(String(values[0])), exec as Method, db, values));
   traces.set(db, trace);
   return db;
 }

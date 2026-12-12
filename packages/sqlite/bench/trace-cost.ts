@@ -1,0 +1,107 @@
+/**
+ * The trace-cost gate (refer to `trace-cost-gate.ts` and roadmap SQ-30). The workflow `trace-cost.yml` starts it in CI only:
+ * the times of a shared computer tell nothing.
+ *
+ * Usage:
+ * - `node bench/trace-cost.ts measure <job> [rounds] [--flip]` starts a paired child for each case and round. It writes
+ *   one JSON line for each record, then one line with the computer. With `--flip`, the trace of the candidate waits a
+ *   tenth of the time of a read at each statement. The flip shows that the gate blocks a cost.
+ * - `node bench/trace-cost.ts verdict <folder>` reads each `records.jsonl` in the folder and its folders. The margin
+ *   comes from the variable `TRACE_MARGIN`, a ratio above 1 and at most the claim 1.02. Without it, the read only
+ *   reports, and it prints the margin of 5 jobs or more.
+ */
+import { execFile } from "node:child_process";
+import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { gateLine, writeGateLine } from "@mark1russell7/rigor-bench";
+import { benchEnv } from "@mark1russell7/rigor-bench/fresh";
+import { TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin } from "./trace-cost-gate.ts";
+
+const CHILD = fileURLToPath(new URL("./trace-cost-child.ts", import.meta.url));
+const run = promisify(execFile);
+
+/** This function writes one line to the standard output. */
+function line(text: string): void {
+  process.stdout.write(`${text}\n`);
+}
+
+/** This function gives the last line of a text that is a JSON object. */
+function lastJson(stdout: string): Record<string, unknown> {
+  const last = stdout.trim().split("\n").at(-1) ?? "";
+  const value: unknown = JSON.parse(last);
+  if (typeof value !== "object" || value === null) throw new Error(`A child gave no JSON object as its last line: ${JSON.stringify(last)}`);
+  return value as Record<string, unknown>;
+}
+
+/** This function measures one job and prints its records. */
+async function measure(job: string, rounds: number, flip: boolean): Promise<void> {
+  const index = Number(job);
+  if (!Number.isSafeInteger(index) || index < 1) throw new RangeError(`The job is a whole number of 1 or more, not ${job}.`);
+  if (!Number.isSafeInteger(rounds) || rounds < 2 || rounds % 2 !== 0) throw new RangeError(`The rounds are an even whole number of 2 or more, not ${rounds}.`);
+  for (let round = 0; round < rounds; round++) {
+    // The rounds are global over the jobs, so the merged records have one record of each case and round
+    const global = (index - 1) * rounds + round;
+    for (const [offset, name] of TRACE_CASES.entries()) {
+      const argv = [CHILD, "--case", name, "--round", String(global), "--offset", String(offset), "--steps", String(TRACE_STEPS)];
+      const { stdout } = await run(process.execPath, flip ? [...argv, "--flip"] : argv, { maxBuffer: 1 << 20 });
+      const records = lastJson(stdout);
+      line(JSON.stringify({ record: "pair", job, pair: "trace", ...(records["candidate"] as object) }));
+      line(JSON.stringify({ record: "pair", job, pair: "aa", ...(records["aa"] as object) }));
+      line(JSON.stringify({ record: "calls", job, case: name, round: global, calls: records["calls"] }));
+    }
+  }
+  line(JSON.stringify({ record: "env", job, flip, env: benchEnv() }));
+}
+
+/** This function gives the parsed lines of each `records.jsonl` in a folder and its folders. */
+function linesIn(folder: string): unknown[] {
+  const lines: unknown[] = [];
+  for (const entry of readdirSync(folder, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile() || entry.name !== "records.jsonl") continue;
+    for (const text of readFileSync(join(entry.parentPath, entry.name), "utf8").split("\n")) {
+      if (text.trim() !== "") lines.push(JSON.parse(text));
+    }
+  }
+  return lines;
+}
+
+/** This function reads the jobs of a folder against the margin, prints the read and sets the exit code. */
+function verdict(folder: string): void {
+  const jobs = traceJobs(linesIn(folder));
+  const margin = traceMargin(process.env["TRACE_MARGIN"]);
+  const read = traceCostRead(jobs, margin);
+  const summary = process.env["GITHUB_STEP_SUMMARY"];
+  const rows = ["| Job | Case | Trace / no trace | A/A | Rounds |", "| --- | --- | --- | --- | --- |"];
+  for (const item of read.ratios) {
+    line(`job ${item.job}, ${item.case}: trace / no trace ${item.ratio.toFixed(4)}, A/A ${item.aaRatio?.toFixed(4) ?? "none"}, ${item.rounds} rounds`);
+    rows.push(`| ${item.job} | ${item.case} | ${item.ratio.toFixed(4)} | ${item.aaRatio?.toFixed(4) ?? "none"} | ${item.rounds} |`);
+  }
+  const derived = read.derived === undefined ? undefined : Math.exp(read.derived.limit);
+  line(JSON.stringify({ record: "run limit", jobs: jobs.length, derived: read.derived, ratio: derived }));
+  if (summary !== undefined) appendFileSync(summary, `${rows.join("\n")}\n\nThe run limit of ${jobs.length} jobs: ${derived?.toFixed(4) ?? "none (fewer than 5 jobs)"}. The claim: at most ${TRACE_CLAIM}.\n\n`);
+  if (read.gate === undefined || margin === undefined) {
+    const words = derived === undefined ? "fewer than 5 jobs give no margin" : `the jobs give the margin TRACE_MARGIN: "${derived.toFixed(4)}"`;
+    line(`gate: no margin, so the read only reports: ${words}.`);
+    if (derived !== undefined && derived > TRACE_CLAIM) {
+      line(`::error title=Trace cost::The run limit ${derived.toFixed(4)} of ${jobs.length} jobs is above the claim ${TRACE_CLAIM}: the trace adds 2 % or more to a prepared read.`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+  for (const item of read.gate.cases) line(`${item.case}: ${item.outcome}. ${item.reason}`);
+  const outcome = read.gate.outcome === "pass" ? "within" : read.gate.outcome === "block" ? "beyond" : "cannot decide";
+  const percent = ((Math.exp(margin) - 1) * 100).toFixed(2);
+  writeGateLine(gateLine([{ case: "trace with no SDK", outcome }], { title: "sqlite trace cost", enforced: true, reason: `the trace with no SDK adds at most ${percent} % to a prepared read, over ${jobs.length} jobs` }));
+  line(`gate: ${read.gate.outcome}. ${read.gate.reason}`);
+  if (read.gate.outcome !== "pass") process.exitCode = 1;
+}
+
+const [mode, first, second, third] = process.argv.slice(2);
+if (mode === "measure" && first !== undefined) {
+  const flip = second === "--flip" || third === "--flip";
+  const rounds = second === undefined || second === "--flip" ? TRACE_ROUNDS : Number(second);
+  await measure(first, rounds, flip);
+} else if (mode === "verdict" && first !== undefined) verdict(first);
+else throw new Error("Usage: node bench/trace-cost.ts measure <job> [rounds] [--flip] | verdict <folder>");

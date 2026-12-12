@@ -128,6 +128,20 @@ describe("sqliteTrace", () => {
     holder.close();
   });
 
+  it("gives the name of the database as db.namespace to each statement and transaction span, and refuses an empty name", async () => {
+    const db = openDatabase(":memory:", { trace: sqliteTrace({ tracer, namespace: "store" }) });
+    db.exec("CREATE TABLE t (x)");
+    tracer.startActiveSpan("job", (job) => {
+      transaction(db, () => db.prepare("INSERT INTO t VALUES (?)").run(1));
+      job.end();
+    });
+    const spans = (await capture.spans()).filter((span) => span.name !== "job");
+    expect(spans.map((span) => span.name)).toEqual(["BEGIN IMMEDIATE", "INSERT t", "COMMIT", "write transaction"]);
+    for (const span of spans) expect(span.attributes["db.namespace"]).toBe("store");
+    expect(() => sqliteTrace({ namespace: "" })).toThrow(RangeError);
+    db.close();
+  });
+
   it("makes no span with no SDK, and the statements still give their rows", () => {
     const db = openDatabase(":memory:", { trace: sqliteTrace() });
     db.exec("CREATE TABLE t (x); INSERT INTO t VALUES (1)");
