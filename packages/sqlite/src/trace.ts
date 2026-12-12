@@ -36,6 +36,26 @@ export interface StatementSpan {
 }
 
 /**
+ * These are the facts of one operation of the package with many statements. Examples are the prune of a log and the
+ * redaction of an event.
+ */
+export interface OperationFacts {
+  /** This text is the operation, for example `prune` or `redact`. */
+  readonly operation: string;
+  /** This text is the table of the operation, for example `events`. */
+  readonly collection: string;
+}
+
+/** An operation span is the span of one operation. The operation adds the facts of its result to it. */
+export interface OperationSpan {
+  /**
+   * This function adds facts of the result of the operation, for example the count of removed events. A fact holds no
+   * event body and no reason of a redaction.
+   */
+  set(facts: Readonly<Record<string, string | number | boolean>>): void;
+}
+
+/**
  * A trace opens the spans of a connection. `traceConnection` and the option `trace` of `openDatabase` give it to a
  * connection.
  */
@@ -54,6 +74,12 @@ export interface SqlTrace {
   live?(): boolean;
   /** This function does `work` in the span of one transaction, with the span active, and gives the result of the work. */
   transaction<T>(facts: TransactionFacts, work: () => T): T;
+  /**
+   * This optional function does `work` in the span of one operation, with the span active, and gives the result of the
+   * work. The prune of a log and the redaction of an event use it. A trace with no `operation` function gives no span to
+   * an operation, but its statements and transactions get their spans.
+   */
+  operation?<T>(facts: OperationFacts, work: (span: OperationSpan) => T): T;
 }
 
 /** The part of a connection that `traceConnection` changes. A `DatabaseSync` of `node:sqlite` has it. */
@@ -207,6 +233,17 @@ export function traceConnection<D extends TraceableConnection>(db: D, trace: Sql
 export function inTransactionSpan<T>(db: object, facts: TransactionFacts, work: () => T): T {
   const trace = traces.get(db);
   return trace === undefined ? work() : trace.transaction(facts, work);
+}
+
+/** The span of an operation on a connection with no trace: it keeps no fact. */
+const NO_OPERATION_SPAN: OperationSpan = {
+  set(): void {},
+};
+
+/** This function does `work` in the span of an operation when the trace of the connection has the function `operation`. */
+export function inOperationSpan<T>(db: object, facts: OperationFacts, work: (span: OperationSpan) => T): T {
+  const trace = traces.get(db);
+  return trace?.operation === undefined ? work(NO_OPERATION_SPAN) : trace.operation(facts, work);
 }
 
 /** One token of a SQL text. A literal and a parameter have no text, so no fact can hold them. */

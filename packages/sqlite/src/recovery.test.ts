@@ -197,7 +197,7 @@ describe("salvageEventLog", () => {
     const target = openEventLog(":memory:", parse);
     target.append(padded(1));
     const result = salvageEventLog(file, target, { parse });
-    expect(result).toEqual({ read: COUNT, added: COUNT - 1, duplicate: 1, conflict: 0, lost: 0, problems: [] });
+    expect(result).toEqual({ read: COUNT, added: COUNT - 1, duplicate: 1, conflict: 0, lost: 0, redacted: 0, problems: [] });
     expect(target.count()).toBe(COUNT);
     target.close();
   });
@@ -248,7 +248,7 @@ describe("salvageEventLog", () => {
     for (let round = 0; round < 2; round++) {
       const target = openEventLog(":memory:", parse);
       const result = salvageEventLog(file, target, { parse: collecting });
-      expect(result).toEqual({ read: total, added: total, duplicate: 0, conflict: 0, lost: 0, problems: [] });
+      expect(result).toEqual({ read: total, added: total, duplicate: 0, conflict: 0, lost: 0, redacted: 0, problems: [] });
       expect(target.count()).toBe(total);
       target.close();
     }

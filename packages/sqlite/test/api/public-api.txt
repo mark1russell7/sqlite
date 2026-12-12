@@ -59,9 +59,13 @@ NOOP_CHECKPOINT_SQLITE: build/checkpoint.d.ts#NOOP_CHECKPOINT_SQLITE
 type Nested: build/transaction.d.ts#Nested
 type Newer: build/migrate.d.ts#Newer
 type OpenOptions: build/database.d.ts#OpenOptions
+type OperationFacts: build/trace.d.ts#OperationFacts
+type OperationSpan: build/trace.d.ts#OperationSpan
 type Parse: build/schema.d.ts#Parse
 type Projected: build/projection.d.ts#Projected
 ProjectionOptions: build/index.d.ts#ProjectionOptions
+type PruneOptions: build/event-log.d.ts#PruneOptions
+type PruneRecord: build/event-log.d.ts#PruneRecord
 type QuarantineOptions: build/recovery.d.ts#QuarantineOptions
 type Quarantined: build/recovery.d.ts#Quarantined
 type ReadOptions: build/event-log.d.ts#ReadOptions
@@ -69,6 +73,8 @@ type ReadTransactionDatabase: build/transaction.d.ts#ReadTransactionDatabase
 type Recovered: build/recovery.d.ts#Recovered
 type RecoveryCause: build/checked-log.d.ts#RecoveryCause
 type RecoveryEntry: build/checked-log.d.ts#RecoveryEntry
+type RedactOptions: build/event-log.d.ts#RedactOptions
+type Redaction: build/event-log.d.ts#Redaction
 SCHEMA_VERSIONS_TABLE: build/migrate.d.ts#SCHEMA_VERSIONS_TABLE
 SLOW_CHECKPOINT_MS: build/checkpoint-worker.d.ts#SLOW_CHECKPOINT_MS
 SQLITE_FAULT_ACTIONS: build/faults.d.ts#SQLITE_FAULT_ACTIONS
@@ -184,11 +190,17 @@ type Migrated: build/migrate.d.ts#Migrated
 type Migration: build/migrate.d.ts#Migration
 type Nested: build/transaction.d.ts#Nested
 type Newer: build/migrate.d.ts#Newer
+type OperationFacts: build/trace.d.ts#OperationFacts
+type OperationSpan: build/trace.d.ts#OperationSpan
 type Parse: build/schema.d.ts#Parse
 type Projected: build/projection.d.ts#Projected
 type ProjectionOptions: build/projection.d.ts#ProjectionOptions
+type PruneOptions: build/event-log.d.ts#PruneOptions
+type PruneRecord: build/event-log.d.ts#PruneRecord
 type ReadOptions: build/event-log.d.ts#ReadOptions
 type ReadTransactionDatabase: build/transaction.d.ts#ReadTransactionDatabase
+type RedactOptions: build/event-log.d.ts#RedactOptions
+type Redaction: build/event-log.d.ts#Redaction
 SCHEMA_VERSIONS_TABLE: build/migrate.d.ts#SCHEMA_VERSIONS_TABLE
 SchemaError: build/schema.d.ts#SchemaError
 type SqlChanges: build/connection.d.ts#SqlChanges
@@ -574,6 +586,12 @@ export type Appended<E, P> = {
 } | {
   readonly kind: "refused";
   readonly problem: P;
+} | {
+  readonly kind: "pruned";
+  readonly lowWater: string;
+} | {
+  readonly kind: "redacted";
+  readonly seq: number;
 };
 
 ### build/event-log.d.ts#BrokenLogError
@@ -599,6 +617,11 @@ export interface EventLog<E extends LogRecord> {
   appendAll<P = never>(events: Iterable<E>, accept?: Accept<E, P>): Appended<E, P>[];
   count(): number;
   counts(): ReadonlyMap<string, number>;
+  prune(options: PruneOptions): PruneRecord;
+  prunes(): PruneRecord[];
+  lowWater(type: string): string | undefined;
+  redact(id: string, options: RedactOptions): Redaction | undefined;
+  redactions(): Redaction[];
   recover(): void;
 }
 
@@ -623,11 +646,48 @@ export interface LogRecord {
   readonly type: string;
 }
 
+### build/event-log.d.ts#PruneOptions
+export interface PruneOptions {
+  readonly through: string;
+  readonly types?: readonly string[] | undefined;
+  readonly limit?: number | undefined;
+  readonly at?: string | undefined;
+}
+
+### build/event-log.d.ts#PruneRecord
+export interface PruneRecord {
+  readonly n: number;
+  readonly at: string;
+  readonly types: readonly string[] | undefined;
+  readonly through: string;
+  readonly count: number;
+  readonly first: number | undefined;
+  readonly last: number | undefined;
+  readonly head: number;
+  readonly complete: boolean;
+}
+
 ### build/event-log.d.ts#ReadOptions
 export interface ReadOptions {
   readonly after?: number | undefined;
   readonly types?: readonly string[] | undefined;
   readonly limit?: number | undefined;
+}
+
+### build/event-log.d.ts#RedactOptions
+export interface RedactOptions {
+  readonly reason: string;
+  readonly at?: string | undefined;
+}
+
+### build/event-log.d.ts#Redaction
+export interface Redaction {
+  readonly seq: number;
+  readonly id: string;
+  readonly type: string;
+  readonly at: string;
+  readonly reason: string;
+  readonly redactedAt: string;
 }
 
 ### build/event-log.d.ts#eventLog
@@ -766,6 +826,7 @@ export declare const SQLITE_TRACER = "@mark1russell7/sqlite";
 export interface SqliteTraceOptions {
   readonly tracer?: Tracer | undefined;
   readonly namespace?: string | undefined;
+  readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
 }
 
 ### build/otel.d.ts#sqliteTrace
@@ -843,6 +904,7 @@ export interface Salvaged {
   readonly duplicate: number;
   readonly conflict: number;
   readonly lost: number;
+  readonly redacted: number;
   readonly problems: readonly string[];
 }
 
@@ -947,11 +1009,23 @@ export interface StatementSource<S extends SourcedStatement> {
 ### build/statements.d.ts#eachStatement
 export declare function eachStatement<S extends SourcedStatement>(db: StatementSource<S>, sql: string): Generator<S, void, undefined>;
 
+### build/trace.d.ts#OperationFacts
+export interface OperationFacts {
+  readonly operation: string;
+  readonly collection: string;
+}
+
+### build/trace.d.ts#OperationSpan
+export interface OperationSpan {
+  set(facts: Readonly<Record<string, string | number | boolean>>): void;
+}
+
 ### build/trace.d.ts#SqlTrace
 export interface SqlTrace {
   statement(facts: () => StatementFacts): StatementSpan | undefined;
   live?(): boolean;
   transaction<T>(facts: TransactionFacts, work: () => T): T;
+  operation?<T>(facts: OperationFacts, work: (span: OperationSpan) => T): T;
 }
 
 ### build/trace.d.ts#StatementFacts

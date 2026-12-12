@@ -218,6 +218,8 @@ export interface Salvaged {
   readonly conflict: number;
   /** This value is the count of positions of the broken log that the salvage could not read or parse. */
   readonly lost: number;
+  /** This value is the count of redacted events. The salvage does not copy them, because a redacted event has no body. */
+  readonly redacted: number;
   /** This value has the text of each problem, for the report of the recovery. */
   readonly problems: readonly string[];
 }
@@ -236,6 +238,9 @@ const GAP = 1000;
  * The function first reads the log in order. When the read stops at a broken page, it reads each later position alone,
  * up to the last position. When the last position is not readable, it stops after 1000 positions with no event.
  *
+ * The salvage does not copy a redacted event: it counts it in `redacted`. The new log does not get the prune records or
+ * the low-water times of the broken log.
+ *
  * @param source - The path of the broken file, for example `database` of the result of `quarantine`.
  * @param target - The new log.
  * @param options - The parse of the events and the table of the log.
@@ -243,7 +248,7 @@ const GAP = 1000;
 export function salvageEventLog<E extends LogRecord>(source: string, target: EventLog<E>, options: SalvageOptions<E>): Salvaged {
   const table = options.table ?? "events";
   checkTable(table);
-  const counts = { read: 0, added: 0, duplicate: 0, conflict: 0, lost: 0 };
+  const counts = { read: 0, added: 0, duplicate: 0, conflict: 0, lost: 0, redacted: 0 };
   const problems: string[] = [];
   let pending: E[] = [];
   const parse = parseFunction(options.parse);
@@ -255,7 +260,11 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
     }
     pending = [];
   };
-  const take = (seq: number, body: string): void => {
+  const take = (seq: number, body: string, redacted: unknown): void => {
+    if (redacted !== null && redacted !== undefined) {
+      counts.redacted++;
+      return;
+    }
     try {
       pending.push(parse(JSON.parse(body)));
       counts.read++;
@@ -285,16 +294,18 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
     return { ...counts, problems: [`The file is not readable: ${messageOf(error)}`] };
   }
   try {
+    // A log of 0.9 or older has no column of redactions
+    const redactedColumn = hasColumn(db, table, "redacted") ? "redacted" : "NULL AS redacted";
     let last = 0;
     let complete = false;
     try {
       // The read takes pages of rows with all(), not iterate(). On Node.js 22.13, a garbage collection during an iterate()
       // can finalize the statement of the iterator, and the read then stops with ERR_INVALID_STATE.
-      const page = db.prepare(`SELECT seq, body FROM ${table} WHERE seq > ? ORDER BY seq LIMIT ${String(READ_ROWS)}`);
+      const page = db.prepare(`SELECT seq, body, ${redactedColumn} FROM ${table} WHERE seq > ? ORDER BY seq LIMIT ${String(READ_ROWS)}`);
       for (;;) {
-        const rows = page.all(last) as { seq: number; body: string }[];
+        const rows = page.all(last) as { seq: number; body: string; redacted: unknown }[];
         for (const row of rows) {
-          take(row.seq, row.body);
+          take(row.seq, row.body, row.redacted);
           last = row.seq;
         }
         if (rows.length < READ_ROWS) break;
@@ -309,7 +320,7 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
       if (high === undefined) problems.push(`The last position is not readable. The salvage stops after ${String(GAP)} positions with no event.`);
       let probe;
       try {
-        probe = db.prepare(`SELECT body FROM ${table} WHERE seq = ?`);
+        probe = db.prepare(`SELECT body, ${redactedColumn} FROM ${table} WHERE seq = ?`);
       } catch (error) {
         if (!isBrokenFile(error)) throw error;
         problems.push(`The table is not readable: ${messageOf(error)}`);
@@ -317,14 +328,14 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
       let misses = 0;
       for (let seq = last + 1; probe !== undefined && (high === undefined ? misses < GAP : seq <= high); seq++) {
         try {
-          const row = probe.get(seq) as { body: string } | undefined;
+          const row = probe.get(seq) as { body: string; redacted: unknown } | undefined;
           if (row === undefined) {
             misses++;
             continue;
           }
           noteFailures();
           misses = 0;
-          take(seq, row.body);
+          take(seq, row.body, row.redacted);
         } catch (error) {
           if (!isBrokenFile(error)) throw error;
           misses++;
@@ -340,6 +351,17 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
     db.close();
   }
   return { ...counts, problems };
+}
+
+/** This function tells if a table of a broken file has a column. A table that SQLite cannot read gives false. */
+function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+  try {
+    db.prepare(`SELECT ${column} FROM ${table} LIMIT 0`);
+    return true;
+  } catch (error) {
+    if (!isBrokenFile(error) && sqliteFault(error)?.kind !== "sql") throw error;
+    return false;
+  }
 }
 
 /** This function gives the last position of a broken log from its table or from its index on the type, or `undefined`. */
