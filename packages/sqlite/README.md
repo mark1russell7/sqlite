@@ -371,6 +371,8 @@ log.append({ id: "e1", at: "2026-11-14T00:00:00Z", type: "added", name: "b" }); 
 | `duplicate` | The log has an equal event with the same id. | Nothing. `accept` does not get the event. |
 | `conflict` | The log has a different event with the same id. | Nothing. The result has the stored event. |
 | `refused` | `accept` gives a problem. | Nothing. The result has the problem. |
+| `pruned` | The log does not have the id, and the time of the event is at or before the low-water time of its type. | Nothing. `accept` does not get the event. The result has the low-water time. |
+| `redacted` | The log has a redacted event with the same id. | Nothing. `accept` does not get the event. |
 
 - The default equality compares the JSON text of the two events. The option `equal` sets a different equality.
 - Give each event an id from its content, for example a hash. Then a second report of the same fact is a duplicate.
@@ -383,6 +385,7 @@ log.append({ id: "e1", at: "2026-11-14T00:00:00Z", type: "added", name: "b" }); 
 - `head()` gives the position of the last event. A read with `after: head` later gives only the new events.
 - `counts()` gives the count of events of each type. It reads the index of the types, not the bodies. A caller that reads only some types counts the other events with it.
 - `get(id)` gives the event with an id and its position.
+- A read, `get`, `count` and `counts` do not give a redacted event. `head` does not go down after a prune or a redaction.
 
 ### A log in the file of the app
 
@@ -424,6 +427,34 @@ const reports = eventLog(db, { parse: Report, table: "reports" }); // EventLog<z
 - `recover` throws when the rollback did not end. Then the error has `stuck: true`. Open the log again.
 - A lock that is not free at the start does not break the log. The call throws, and nothing changes.
 
+### Prune and redaction
+
+A log grows with each event. `prune` removes old events by type and time. `redact` replaces the body of one event with a stub, for example when a person asks to erase their data.
+
+```ts
+const record = log.prune({ through: "2026-06-01T00:00:00Z", types: ["metrics"], limit: 10_000 });
+// { n: 1, at: "...", types: ["metrics"], through: "...", count: 10000, first: 1, last: 10412, head: 20480, complete: false }
+log.lowWater("metrics"); // the time of the last removed event
+
+const redaction = log.redact("e42", { reason: "request 17" });
+// { seq: 42, id: "e42", type: "added", at: "...", reason: "request 17", redactedAt: "..." }
+```
+
+- A prune removes the events with a time at or before `through`, in the order of the log, in one transaction. The option `types` limits it to some types.
+- The option `limit` sets the highest count of removed events. A prune in small steps holds the write lock for a short time.
+- A prune does not remove the event at the head. Thus the head does not go down, and the log gives no position two times.
+- The log keeps a record of each prune, also of a prune that removed no event. `prunes()` gives the records in order.
+- A prune raises the low-water time of its types. An append of a new event at or before that time gives `pruned`. Thus a late copy of a removed event does not come back.
+- A complete prune raises the low-water time to `through`. A prune that stopped at its limit or at the head raises it to the time of the last removed event.
+- The log compares the texts of the times. Give each time in one format, for example ISO 8601 in UTC.
+- A redacted event keeps its id, its type, its time and its position. `redactions()` gives each redacted event with the reason and the time of its redaction.
+- The redaction writes zeros over the old body in the file. A WAL file can keep a copy until a checkpoint, so do a `TRUNCATE` checkpoint after it.
+- Do not put the removed data in the reason: the stub keeps the reason.
+- A fold of the log does not see a removed or a redacted event. Thus write a snapshot first, and prune only events before its mark.
+- The log keeps the records in the tables `<table>_prunes` and `<table>_low_water` of its file.
+- A salvage does not copy a redacted event, a prune record or a low-water time.
+- With `sqliteTrace`, each prune and each redaction gets a span and a log record. Refer to [The spans of a connection](#the-spans-of-a-connection).
+
 ### The snapshot of a fold
 
 An app folds the events of its log into a state at each start. Thus the work of a start grows with the age of the log. A snapshot keeps the state at one position of the log. The next start reads the snapshot, and it folds only the events after that position.
@@ -460,7 +491,7 @@ await snapshot.writeInChunks(key, { seq: last.seq, id: last.event.id }, rowsOf(s
 - The table of the snapshot has only the rows of the snapshot. Thus 0.4 reads a snapshot of `writeInChunks`, and `writeInChunks` reads a snapshot of 0.4.
 - `read` gives `undefined` for a different `version` or `key`. Change the version at each change of the fold or of its rows.
 - `read` also gives `undefined` when the log has no event with the id of the mark at its position. A different log, or a log that lost events, then gets a full fold.
-- A snapshot is correct only for an append-only log. After a salvage of the log, use a new key or `clear`.
+- A snapshot is correct only for an append-only log. After a salvage, a redaction or a prune of events after the mark, use a new key or `clear`.
 - The rows are valid only in the work of `read`, in one read transaction. When the count of the rows is not the count of the write, the read throws.
 - A snapshot is a projection, in the part `fold-snapshot` of its file. A file of a different version of its tables opens with no snapshot.
 - `openFoldSnapshot` gives a snapshot in its own file. A broken snapshot file then does not change the log. `foldSnapshot` gives a snapshot on a connection, also in the portable entry.
@@ -494,7 +525,7 @@ try {
 
 ## The spans of a connection
 
-The option `trace` of `openDatabase` gives a span to each statement and each transaction. `sqliteTrace` of the entry `@mark1russell7/sqlite/otel` makes the spans on OpenTelemetry. Install `@opentelemetry/api` for this entry.
+The option `trace` of `openDatabase` gives a span to each statement and each transaction. `sqliteTrace` of the entry `@mark1russell7/sqlite/otel` makes the spans on OpenTelemetry. Install `@opentelemetry/api` and `@mark1russell7/otel-ts` for this entry.
 
 ```ts
 import { openDatabase, transaction } from "@mark1russell7/sqlite";
@@ -515,6 +546,11 @@ transaction(db, () => db.prepare("INSERT INTO events (body) VALUES (?)").run(bod
 - A fault of SQLite sets the status ERROR. The attribute `error.type` is the kind of the fault, for example `busy`.
 - The span of `iterate` ends at the last row, at an error or at `return`.
 - `traceConnection` gives a trace to a connection that you opened in a different way, for example an adapter of the entry `/portable`.
+- Each prune and each redaction of a log gets an INTERNAL span, for example `prune events`. Its transaction is a child of that span.
+- The attribute `db.operation.name` is `prune` or `redact`. The facts of the result are attributes, for example `sqlite.prune.count` and `sqlite.log.head`.
+- Each prune and each redaction also emits a log record through `@mark1russell7/otel-ts/log`. The log record is in the context of the span, so it has the trace id.
+- No span and no log record holds an event body or the reason of a redaction.
+- The option `loggerProvider` sets the provider of the log records. The default is the global provider of the API.
 
 ## The recovery of a broken file
 

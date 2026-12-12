@@ -42,7 +42,11 @@ export {
   type EventLogOptions,
   type LogEntry,
   type LogRecord,
+  type PruneOptions,
+  type PruneRecord,
   type ReadOptions,
+  type RedactOptions,
+  type Redaction,
 } from "./event-log.ts";
 export { FOLD_SNAPSHOT_PART, FOLD_SNAPSHOT_SCHEMA_VERSION, foldSnapshot, type ChunkOptions, type FoldKey, type FoldMark, type FoldRow, type FoldSnapshot, type MarkLog } from "./fold-snapshot.ts";
 export { SchemaError, type Parse, type StandardIssue, type StandardResult, type StandardSchema } from "./schema.ts";
@@ -52,6 +56,8 @@ export { clearDatabase, type ClearOptions } from "./clear.ts";
 export {
   statementFacts,
   traceConnection,
+  type OperationFacts,
+  type OperationSpan,
   type SqlTrace,
   type StatementFacts,
   type StatementSpan,

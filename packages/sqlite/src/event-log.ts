@@ -2,12 +2,16 @@
  * A typed append-only log of events in SQLite. The log is a grow-only set of events with an order: an event that the log
  * has already changes nothing. The caller keeps a state, and the log keeps the file equal to it.
  *
+ * A prune removes old events by type and time, and a redaction replaces the body of one event with a stub. Neither lowers
+ * the head, and the log gives no position two times.
+ *
  * @packageDocumentation
  */
 import type { SqlConnection } from "./connection.ts";
 import { migrate, SCHEMA_VERSIONS_TABLE } from "./migrate.ts";
 import { isInTransaction } from "./probe.ts";
 import { parseFunction, type Parse } from "./schema.ts";
+import { inOperationSpan } from "./trace.ts";
 import { transaction, type Nested } from "./transaction.ts";
 
 /** The fields that the log reads from each event. The log keeps the full event as JSON. */
@@ -33,12 +37,17 @@ export type Equal<E> = (stored: E, event: E) => boolean;
  * - `duplicate`: the log has an equal event at the position `seq`. Nothing changed, and `accept` did not get the event.
  * - `conflict`: the log has a different event with the same id at the position `seq`. Nothing changed.
  * - `refused`: `accept` refused the event with the problem `problem`. Nothing changed.
+ * - `pruned`: the time of the event is at or before `lowWater`, the low-water time of its type. A prune can have removed
+ *   the event, thus the log does not add it again. Nothing changed, and `accept` did not get the event.
+ * - `redacted`: the log has a redacted event with the same id at the position `seq`. Nothing changed.
  */
 export type Appended<E, P> =
   | { readonly kind: "added"; readonly seq: number }
   | { readonly kind: "duplicate"; readonly seq: number }
   | { readonly kind: "conflict"; readonly seq: number; readonly stored: E }
-  | { readonly kind: "refused"; readonly problem: P };
+  | { readonly kind: "refused"; readonly problem: P }
+  | { readonly kind: "pruned"; readonly lowWater: string }
+  | { readonly kind: "redacted"; readonly seq: number };
 
 /** One event of a log and its position. The first position is 1, and each new event gets a higher position. */
 export interface LogEntry<E> {
@@ -56,15 +65,86 @@ export interface ReadOptions {
   readonly limit?: number | undefined;
 }
 
+/** The options of a prune of a log. */
+export interface PruneOptions {
+  /**
+   * This time is the end of the prune: the prune removes the events with a time at or before it. The log compares the
+   * texts of the times, thus give each time in one format, for example ISO 8601 in UTC with the same digits.
+   */
+  readonly through: string;
+  /** This value is a list of types. The prune removes only the events of these types. The default is each type. */
+  readonly types?: readonly string[] | undefined;
+  /**
+   * This value is the highest count of events that the prune removes. Thus a prune in small steps holds the write lock
+   * for a short time. The default is no limit.
+   */
+  readonly limit?: number | undefined;
+  /** This time is the time of the prune in its record. The default is the time of the clock in ISO 8601. */
+  readonly at?: string | undefined;
+}
+
+/** The record of one prune. The log keeps a record of each prune, also of a prune that removed no event. */
+export interface PruneRecord {
+  /** This number is the order of the record. The first record has the number 1. */
+  readonly n: number;
+  /** This time is the time of the prune. */
+  readonly at: string;
+  /** This value is the list of types of the prune, or `undefined` for each type. */
+  readonly types: readonly string[] | undefined;
+  /** This time is the end of the prune. */
+  readonly through: string;
+  /** This value is the count of events that the prune removed. */
+  readonly count: number;
+  /** This value is the first position that the prune removed, or `undefined` when it removed no event. */
+  readonly first: number | undefined;
+  /** This value is the last position that the prune removed, or `undefined` when it removed no event. */
+  readonly last: number | undefined;
+  /** This value is the head at the prune. The prune does not remove the event at the head. */
+  readonly head: number;
+  /**
+   * This value is true when the log has no event of the prune in the range after the prune. It is false when the limit
+   * stopped the prune, or when the event at the head is in the range.
+   */
+  readonly complete: boolean;
+}
+
+/** The options of a redaction. */
+export interface RedactOptions {
+  /** This text is the reason of the redaction. The stub of the event keeps it. Do not put the removed data in it. */
+  readonly reason: string;
+  /** This time is the time of the redaction. The default is the time of the clock in ISO 8601. */
+  readonly at?: string | undefined;
+}
+
+/** A redacted event: the stub that the log keeps in place of the body, with the id, the type and the position of the event. */
+export interface Redaction {
+  /** This value is the position of the event. It does not change. */
+  readonly seq: number;
+  readonly id: string;
+  readonly type: string;
+  /** This time is the time of the event. */
+  readonly at: string;
+  /** This text is the reason of the redaction. */
+  readonly reason: string;
+  /** This time is the time of the redaction. */
+  readonly redactedAt: string;
+}
+
 /** An open log. */
 export interface EventLog<E extends LogRecord> {
-  /** This function gives the events of the log, in the order of the log. */
+  /** This function gives the events of the log, in the order of the log. It does not give a redacted event. */
   read(options?: ReadOptions): Generator<E>;
-  /** This function gives the events of the log with their positions, in the order of the log. */
+  /** This function gives the events of the log with their positions, in the order of the log. It does not give a redacted event. */
   entries(options?: ReadOptions): Generator<LogEntry<E>>;
-  /** This function gives the event with an id and its position, or `undefined` when the log does not have the id. */
+  /**
+   * This function gives the event with an id and its position. It gives `undefined` when the log does not have the id, or
+   * when the event is redacted.
+   */
   get(id: string): LogEntry<E> | undefined;
-  /** This function gives the position of the last event, or 0 for an empty log. A read after it gives only new events. */
+  /**
+   * This function gives the position of the last event, or 0 for an empty log. A read after it gives only new events. A
+   * prune or a redaction does not lower the head.
+   */
   head(): number;
   /**
    * This function appends one event. An event that the log has already changes nothing. `accept` gets only an event with
@@ -73,13 +153,43 @@ export interface EventLog<E extends LogRecord> {
   append<P = never>(event: E, accept?: Accept<E, P>): Appended<E, P>;
   /** This function does `append` for each event, in one transaction, and gives the result of each event in order. */
   appendAll<P = never>(events: Iterable<E>, accept?: Accept<E, P>): Appended<E, P>[];
-  /** This function gives the count of events in the log. */
+  /** This function gives the count of events in the log. It does not count a redacted event. */
   count(): number;
   /**
    * This function gives the count of events of each type in the log, in the order of the types. It reads the index of the
-   * types, not the bodies. Thus a caller that reads only some types can count the events of the other types.
+   * types, not the bodies. Thus a caller that reads only some types can count the events of the other types. It does not
+   * count a redacted event.
    */
   counts(): ReadonlyMap<string, number>;
+  /**
+   * This function removes the events with a time at or before `through`, in the order of the log, in one transaction. It
+   * gives the record of the prune, and the log keeps the record.
+   *
+   * - The prune does not remove the event at the head. Thus the head does not go down, and the log gives no position two
+   *   times.
+   * - The prune raises the low-water time of its types. A complete prune raises it to `through`. A prune that is not
+   *   complete raises the low-water time of each type to the latest time of an event that it removed.
+   * - The prune removes a redacted event in its range too.
+   */
+  prune(options: PruneOptions): PruneRecord;
+  /** This function gives the record of each prune, in order. */
+  prunes(): PruneRecord[];
+  /**
+   * This function gives the low-water time of a type, or `undefined` when no prune touched the type. A prune can have
+   * removed the events of the type at or before this time. An append of such an event gives `pruned`.
+   */
+  lowWater(type: string): string | undefined;
+  /**
+   * This function replaces the body of one event with a stub: the reason and the time of the redaction. The event keeps
+   * its id, its type, its time and its position. A read does not give it, and an append of its id gives `redacted`.
+   *
+   * The function gives the redaction, or `undefined` when the log does not have the id. A second redaction of an event
+   * changes nothing and gives the first redaction. The write uses the pragma `secure_delete`, so the file keeps no copy
+   * of the old body. A WAL file can keep a copy until a checkpoint: do a checkpoint with the mode `TRUNCATE` after it.
+   */
+  redact(id: string, options: RedactOptions): Redaction | undefined;
+  /** This function gives each redacted event, in the order of the log. */
+  redactions(): Redaction[];
   /**
    * This function makes a broken log usable again. It throws a `BrokenLogError` when the rollback of the failed write did
    * not end, and then the log stays broken. After it, the caller replays the log, so its state is equal to the file again.
@@ -116,7 +226,13 @@ export interface EventLogOptions<E> {
   readonly nested?: Nested | undefined;
 }
 
-/** The steps of the schema of a log in a table. Do not change a step: add a new step. */
+/**
+ * The steps of the schema of a log in a table. Do not change a step: add a new step.
+ *
+ * - The column `redacted` has the time of the redaction of a redacted event, else `NULL`.
+ * - The table `<table>_prunes` has the record of each prune.
+ * - The table `<table>_low_water` has the low-water time of each type. A row with `every = 1` applies to each type.
+ */
 export function logSteps(table: string): readonly string[] {
   return [
     `CREATE TABLE ${table} (
@@ -127,6 +243,25 @@ export function logSteps(table: string): readonly string[] {
        body TEXT NOT NULL
      ) STRICT`,
     `CREATE INDEX ${table}_type ON ${table} (type, seq)`,
+    `ALTER TABLE ${table} ADD COLUMN redacted TEXT`,
+    `CREATE INDEX ${table}_redacted ON ${table} (type) WHERE redacted IS NOT NULL`,
+    `CREATE TABLE ${table}_prunes (
+       n INTEGER PRIMARY KEY,
+       at TEXT NOT NULL,
+       types TEXT,
+       through TEXT NOT NULL,
+       count INTEGER NOT NULL,
+       first INTEGER,
+       last INTEGER,
+       head INTEGER NOT NULL,
+       complete INTEGER NOT NULL
+     ) STRICT`,
+    `CREATE TABLE ${table}_low_water (
+       every INTEGER NOT NULL,
+       type TEXT NOT NULL,
+       at TEXT NOT NULL,
+       PRIMARY KEY (every, type)
+     ) STRICT`,
   ];
 }
 
@@ -148,6 +283,87 @@ function checkWhole(what: string, value: number, lowest: number): void {
   if (!Number.isInteger(value) || value < lowest) throw new RangeError(`${what} must be a whole number of ${String(lowest)} or more, not ${String(value)}.`);
 }
 
+/** This function throws when a value is not a text that is not empty. */
+function checkText(what: string, value: unknown): void {
+  if (typeof value !== "string" || value === "") throw new RangeError(`${what} must be a text that is not empty, not ${JSON.stringify(value)}.`);
+}
+
+/** This function throws when the options of a prune are not valid. */
+function checkPrune(options: PruneOptions): void {
+  checkText("The time through of a prune", options.through);
+  if (options.at !== undefined) checkText("The time of a prune", options.at);
+  if (options.limit !== undefined) checkWhole("The limit of a prune", options.limit, 1);
+  const types: unknown = options.types;
+  if (types !== undefined && (!Array.isArray(types) || types.length === 0 || types.some((type) => typeof type !== "string"))) {
+    throw new RangeError(`The types of a prune must be a list of one text or more, not ${JSON.stringify(types)}.`);
+  }
+}
+
+/** The stub of a redacted event, as JSON in its body. */
+interface Stub {
+  readonly reason: string;
+  readonly at: string;
+}
+
+/** A row of a log with its position, its fields and its body. */
+interface FullRow {
+  readonly seq: number;
+  readonly id: string;
+  readonly at: string;
+  readonly type: string;
+  readonly body: string;
+  readonly redacted: string | null;
+}
+
+/** This function gives the redaction of a row of a redacted event, with the time of the redaction from its column. */
+function redactionOf(row: FullRow, redactedAt: string): Redaction {
+  let reason = "";
+  try {
+    const stub = JSON.parse(row.body) as Partial<Stub>;
+    if (typeof stub.reason === "string") reason = stub.reason;
+  } catch {
+    // A stub that is not JSON gives no reason. The time of the redaction is in its column.
+  }
+  return { seq: row.seq, id: row.id, type: row.type, at: row.at, reason, redactedAt };
+}
+
+/** A row of the table of prune records. */
+interface PruneRow {
+  readonly n: number;
+  readonly at: string;
+  readonly types: string | null;
+  readonly through: string;
+  readonly count: number;
+  readonly first: number | null;
+  readonly last: number | null;
+  readonly head: number;
+  readonly complete: number;
+}
+
+/** This function gives the record of a row of the table of prune records. */
+function pruneRecordOf(row: PruneRow): PruneRecord {
+  return {
+    n: row.n,
+    at: row.at,
+    types: row.types === null ? undefined : (JSON.parse(row.types) as string[]),
+    through: row.through,
+    count: row.count,
+    first: row.first ?? undefined,
+    last: row.last ?? undefined,
+    head: row.head,
+    complete: row.complete === 1,
+  };
+}
+
+/** A group of the events of one type that a prune removes. */
+interface PruneGroup {
+  readonly type: string;
+  readonly n: number;
+  readonly at: string;
+  readonly first: number;
+  readonly last: number;
+}
+
 /**
  * This function opens a log in a table of a connection of the caller. The log does not close the connection.
  *
@@ -159,6 +375,8 @@ function checkWhole(what: string, value: number, lowest: number): void {
  * The state of the caller and the file stay equal: `accept` comes before the write. A write or an `accept` can fail with an
  * error. Then the transaction rolls back, and the log is broken. Each later call throws a `BrokenLogError` until `recover`.
  * The state of the caller can keep the events of the failed write, so the caller replays the log after `recover`.
+ *
+ * The log also keeps the tables `<table>_prunes` and `<table>_low_water`. Do not give a table of the app such a name.
  *
  * @param db - The connection. Set its pragmas with `openDatabase`.
  * @param options - The parse of the events, the table, the equality of events and the behavior in a transaction of the caller.
@@ -173,8 +391,21 @@ export function eventLog<E extends LogRecord>(db: SqlConnection, options: EventL
 /** This function makes the log object on a table with a current schema. `openEventLog` uses it too. */
 export function attach<E extends LogRecord>(db: SqlConnection, table: string, parse: (value: unknown) => E, equal: Equal<E> | undefined, nested: Nested): EventLog<E> {
   const insert = db.prepare(`INSERT INTO ${table} (id, at, type, body) VALUES (?, ?, ?, ?)`);
-  const byId = db.prepare(`SELECT seq, body FROM ${table} WHERE id = ?`);
-  const readSql = `SELECT seq, body FROM ${table} WHERE seq > ? AND (? IS NULL OR type IN (SELECT value FROM json_each(?))) ORDER BY seq LIMIT ?`;
+  const byId = db.prepare(`SELECT seq, id, at, type, body, redacted FROM ${table} WHERE id = ?`);
+  const readSql = `SELECT seq, body FROM ${table} WHERE seq > ? AND (? IS NULL OR type IN (SELECT value FROM json_each(?))) AND redacted IS NULL ORDER BY seq LIMIT ?`;
+  const headSql = `SELECT COALESCE(MAX(seq), 0) AS head FROM ${table}`;
+  const lowWaterOf = db.prepare(`SELECT at FROM ${table}_low_water WHERE (every = 1 OR (every = 0 AND type = ?)) AND at >= ? ORDER BY at DESC LIMIT 1`);
+  // The range of a prune: a time, then the list of types two times, or NULL two times for each type
+  const range = `at <= ? AND (? IS NULL OR type IN (SELECT value FROM json_each(?)))`;
+  // The prune keeps the event at the head: SQLite then gives the next event the position after the head, so the head does
+  // not go down and the log gives no position two times. The parameter after the range is the head.
+  const removable = `SELECT seq, type, at FROM ${table} WHERE ${range} AND seq < ? ORDER BY seq LIMIT ?`;
+  const pruneGroups = db.prepare(`SELECT type, count(*) AS n, max(at) AS at, min(seq) AS first, max(seq) AS last FROM (${removable}) GROUP BY type ORDER BY type`);
+  const pruneRows = db.prepare(`DELETE FROM ${table} WHERE seq IN (SELECT seq FROM (${removable}))`);
+  const leftInRange = db.prepare(`SELECT 1 AS one FROM ${table} WHERE ${range} LIMIT 1`);
+  const raiseLowWater = db.prepare(`INSERT INTO ${table}_low_water (every, type, at) VALUES (?, ?, ?) ON CONFLICT (every, type) DO UPDATE SET at = max(at, excluded.at)`);
+  const insertPrune = db.prepare(`INSERT INTO ${table}_prunes (at, types, through, count, first, last, head, complete) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  const redactRow = db.prepare(`UPDATE ${table} SET body = ?, redacted = ? WHERE seq = ?`);
   /** The error of a failed write. A broken log refuses each call until `recover`. */
   let broken: unknown;
   /** The error of a rollback that did not end. A log with this error cannot recover. */
@@ -199,17 +430,66 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
 
   function write<P>(event: E, accept: Accept<E, P> | undefined): Appended<E, P> {
     const body = JSON.stringify(event);
-    const row = byId.get(event.id) as { seq: number; body: string } | undefined;
+    const row = byId.get(event.id) as FullRow | undefined;
     if (row !== undefined) {
+      if (row.redacted !== null) return { kind: "redacted", seq: row.seq };
       if (equal === undefined && row.body === body) return { kind: "duplicate", seq: row.seq };
       const stored = decode(row);
       if (equal?.(stored, event) === true) return { kind: "duplicate", seq: row.seq };
       return { kind: "conflict", seq: row.seq, stored };
     }
+    const low = lowWaterOf.get(event.type, event.at) as { at: string } | undefined;
+    if (low !== undefined) return { kind: "pruned", lowWater: low.at };
     const problem = accept?.(event);
     if (problem !== undefined) return { kind: "refused", problem };
     const result = insert.run(event.id, event.at, event.type, body);
     return { kind: "added", seq: Number(result.lastInsertRowid) };
+  }
+
+  function headNow(): number {
+    return (db.prepare(headSql).get() as { head: number }).head;
+  }
+
+  function pruneRange(options: PruneOptions, at: string): PruneRecord {
+    const { through, types } = options;
+    const scope = types === undefined ? null : JSON.stringify(types);
+    const limit = options.limit ?? -1;
+    const head = headNow();
+    const groups = pruneGroups.all(through, scope, scope, head, limit) as PruneGroup[];
+    pruneRows.run(through, scope, scope, head, limit);
+    const complete = leftInRange.get(through, scope, scope) === undefined;
+    if (!complete) for (const group of groups) raiseLowWater.run(0, group.type, group.at);
+    else if (types === undefined) raiseLowWater.run(1, "", through);
+    else for (const type of new Set(types)) raiseLowWater.run(0, type, through);
+    let count = 0;
+    let first: number | undefined;
+    let last: number | undefined;
+    for (const group of groups) {
+      count += group.n;
+      first = first === undefined ? group.first : Math.min(first, group.first);
+      last = last === undefined ? group.last : Math.max(last, group.last);
+    }
+    const written = insertPrune.run(at, scope, through, count, first ?? null, last ?? null, head, complete ? 1 : 0);
+    return { n: Number(written.lastInsertRowid), at, types: types === undefined ? undefined : [...types], through, count, first, last, head, complete };
+  }
+
+  function redactOne(id: string, reason: string, at: string): Redaction | undefined {
+    const row = byId.get(id) as FullRow | undefined;
+    if (row === undefined) return undefined;
+    if (row.redacted !== null) return redactionOf(row, row.redacted);
+    const stub: Stub = { reason, at };
+    const body = JSON.stringify(stub);
+    // With secure_delete, SQLite writes zeros over the space of the old body. Thus the file keeps no copy of it.
+    const setting = db.prepare("PRAGMA secure_delete").get() as { secure_delete?: number | bigint } | undefined;
+    const before = Number(setting?.secure_delete ?? 0);
+    db.exec("PRAGMA secure_delete = 1");
+    try {
+      redactRow.run(body, at, row.seq);
+    } finally {
+      // The values are 0 (off), 1 (on) and 2 (fast). The function sets the value of the connection again.
+      db.exec(`PRAGMA secure_delete = ${String(before === 1 || before === 2 ? before : 0)}`);
+    }
+    return redactionOf({ ...row, body }, at);
   }
 
   /** This function does the work in one transaction or one savepoint. A failure after the start breaks the log. */
@@ -254,12 +534,12 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     entries,
     get(id) {
       guard();
-      const row = byId.get(id) as { seq: number; body: string } | undefined;
-      return row === undefined ? undefined : { seq: row.seq, event: decode(row) };
+      const row = byId.get(id) as FullRow | undefined;
+      return row === undefined || row.redacted !== null ? undefined : { seq: row.seq, event: decode(row) };
     },
     head() {
       guard();
-      return (db.prepare(`SELECT COALESCE(MAX(seq), 0) AS head FROM ${table}`).get() as { head: number }).head;
+      return headNow();
     },
     append(event, accept) {
       return inTransaction(() => write(event, accept));
@@ -273,12 +553,56 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     },
     count() {
       guard();
-      return (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
+      // The partial index of the redacted events gives their count with no read of the table
+      const sql = `SELECT (SELECT count(*) FROM ${table}) - (SELECT count(*) FROM ${table} WHERE redacted IS NOT NULL) AS n`;
+      return (db.prepare(sql).get() as { n: number }).n;
     },
     counts() {
       guard();
       const rows = db.prepare(`SELECT type, count(*) AS n FROM ${table} GROUP BY type ORDER BY type`).all() as { type: string; n: number }[];
-      return new Map(rows.map((row) => [row.type, row.n]));
+      const redacted = db.prepare(`SELECT type, count(*) AS n FROM ${table} WHERE redacted IS NOT NULL GROUP BY type`).all() as { type: string; n: number }[];
+      const less = new Map(redacted.map((row) => [row.type, row.n]));
+      const counts = new Map<string, number>();
+      for (const row of rows) {
+        const n = row.n - (less.get(row.type) ?? 0);
+        if (n > 0) counts.set(row.type, n);
+      }
+      return counts;
+    },
+    prune(options) {
+      checkPrune(options);
+      const at = options.at ?? new Date().toISOString();
+      return inOperationSpan(db, { operation: "prune", collection: table }, (span) => {
+        const record = inTransaction(() => pruneRange(options, at));
+        span.set({ "sqlite.prune.count": record.count, "sqlite.prune.complete": record.complete, "sqlite.log.head": record.head });
+        return record;
+      });
+    },
+    prunes() {
+      guard();
+      const rows = db.prepare(`SELECT n, at, types, through, count, first, last, head, complete FROM ${table}_prunes ORDER BY n`).all() as PruneRow[];
+      return rows.map(pruneRecordOf);
+    },
+    lowWater(type) {
+      guard();
+      const sql = `SELECT max(at) AS at FROM ${table}_low_water WHERE every = 1 OR (every = 0 AND type = ?)`;
+      return (db.prepare(sql).get(type) as { at: string | null }).at ?? undefined;
+    },
+    redact(id, options) {
+      checkText("The id of a redaction", id);
+      checkText("The reason of a redaction", options.reason);
+      if (options.at !== undefined) checkText("The time of a redaction", options.at);
+      const at = options.at ?? new Date().toISOString();
+      return inOperationSpan(db, { operation: "redact", collection: table }, (span) => {
+        const redaction = inTransaction(() => redactOne(id, options.reason, at));
+        span.set(redaction === undefined ? { "sqlite.redaction.found": false } : { "sqlite.redaction.found": true, "sqlite.log.position": redaction.seq, "sqlite.redaction.at": redaction.redactedAt });
+        return redaction;
+      });
+    },
+    redactions() {
+      guard();
+      const rows = db.prepare(`SELECT seq, id, at, type, body, redacted FROM ${table} WHERE redacted IS NOT NULL ORDER BY seq`).all() as FullRow[];
+      return rows.map((row) => redactionOf(row, row.redacted ?? ""));
     },
     recover() {
       if (broken === undefined) return;

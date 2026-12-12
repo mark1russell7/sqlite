@@ -133,8 +133,16 @@ const MEASURE_RUNS: Readonly<Record<Measure, () => number>> = {
   migrate() {
     const db = openDatabase(path);
     try {
-      db.exec("DROP INDEX events_type");
-      db.exec("PRAGMA user_version = 1");
+      // The file goes back to the schema version 1: each step after the first goes, also the column of redactions.
+      // DROP COLUMN writes each row again, but the time of the measure does not include it.
+      transaction(db, () => {
+        db.exec("DROP INDEX events_type");
+        db.exec("DROP INDEX events_redacted");
+        db.exec("ALTER TABLE events DROP COLUMN redacted");
+        db.exec("DROP TABLE events_prunes");
+        db.exec("DROP TABLE events_low_water");
+        db.exec("PRAGMA user_version = 1");
+      });
       if (checkpoint(db, "TRUNCATE").busy) throw new Error(`A different connection stopped the checkpoint of ${path}.`);
     } finally {
       db.close();
