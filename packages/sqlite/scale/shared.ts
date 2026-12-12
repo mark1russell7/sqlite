@@ -18,7 +18,10 @@ export const MEASURE_TEXT: Readonly<Record<Measure, { readonly unit: string; rea
   "read-after": { unit: "ms", describe: "The median of 200 reads of 100 events after a seeded position." },
   get: { unit: "ms", describe: "The median of 200 reads of one event by a seeded id." },
   open: { unit: "ms", describe: "openEventLog of the file, with the check of its schema version, and head()." },
-  migrate: { unit: "ms", describe: "openEventLog of a file at schema version 1: the step that builds the index of types." },
+  migrate: {
+    unit: "ms",
+    describe: "openEventLog of a file at schema version 1: the steps that build the index of types, the column and the index of redactions, and the tables of prunes.",
+  },
   count: { unit: "ms", describe: "count() of the events of the log." },
   recovery: { unit: "ms", describe: "openEventLog and head() after a SIGKILL that left 3500 events in the WAL file." },
   "quick-check": { unit: "ms", describe: "checkIntegrity with quick: true on the whole file." },

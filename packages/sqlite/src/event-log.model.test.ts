@@ -153,7 +153,7 @@ describe("the prune and the redaction of a log, against a model", () => {
       dispose: (sut) => sut.close(),
       maxSteps: 60,
       numRuns: 150,
-      parameters: { seed: seedOf("d109-events-sqlite-functions") },
+      parameters: { seed: seedOf("event-log.prune-redact") },
     });
   });
 });

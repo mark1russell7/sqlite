@@ -455,8 +455,8 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     const scope = types === undefined ? null : JSON.stringify(types);
     const limit = options.limit ?? -1;
     const head = headNow();
-    const groups = pruneGroups.all(through, scope, scope, head + 1, limit) as PruneGroup[];
-    pruneRows.run(through, scope, scope, head + 1, limit);
+    const groups = pruneGroups.all(through, scope, scope, head, limit) as PruneGroup[];
+    pruneRows.run(through, scope, scope, head, limit);
     const complete = leftInRange.get(through, scope, scope) === undefined;
     if (!complete) for (const group of groups) raiseLowWater.run(0, group.type, group.at);
     else if (types === undefined) raiseLowWater.run(1, "", through);
