@@ -27,10 +27,10 @@ export const TRACE_EVENTS = 10_000;
 export const TRACE_SAMPLE_MS = 10;
 
 /** The steps of each child. Each step gives each source of each pair 2 samples. */
-export const TRACE_STEPS = 6;
+export const TRACE_STEPS = 10;
 
-/** The rounds of each job: the second look of `GATE_LOOKS`. */
-export const TRACE_ROUNDS = 24;
+/** The rounds of each job: the last look of `GATE_LOOKS`. */
+export const TRACE_ROUNDS = 48;
 
 /** The fewest jobs that give a margin: the limit of a gate comes from 5 or more runs. */
 export const MIN_TRACE_JOBS = 5;

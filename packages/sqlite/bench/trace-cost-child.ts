@@ -84,12 +84,25 @@ transaction(writer, () => {
 });
 writer.close();
 
-const connections: Record<ChildSource, DatabaseSync> = {
-  base: openDatabase(file),
-  candidate: openDatabase(file, { trace: values.flip ? flipTrace() : sqliteTrace() }),
-  copy: openDatabase(file),
-};
-const statements = Object.fromEntries(CHILD_SOURCES.map((source) => [source, connections[source].prepare(SQL[name])])) as Record<ChildSource, StatementSync>;
+/**
+ * The order of the opens turns each round, through the 6 orders of the 3 sources. The place of a connection in memory
+ * can change the time of its reads. Thus no source has the same place in each round.
+ */
+const ORDERS: readonly (readonly ChildSource[])[] = [
+  ["base", "candidate", "copy"],
+  ["candidate", "copy", "base"],
+  ["copy", "base", "candidate"],
+  ["base", "copy", "candidate"],
+  ["copy", "candidate", "base"],
+  ["candidate", "base", "copy"],
+];
+const connections = {} as Record<ChildSource, DatabaseSync>;
+const statements = {} as Record<ChildSource, StatementSync>;
+for (const source of ORDERS[round % ORDERS.length] ?? CHILD_SOURCES) {
+  const trace = source === "candidate" ? (values.flip ? flipTrace() : sqliteTrace()) : undefined;
+  connections[source] = openDatabase(file, trace === undefined ? {} : { trace });
+  statements[source] = connections[source].prepare(SQL[name]);
+}
 
 /** This function does `calls` reads of one source, and gives the time in milliseconds. */
 function burst(source: ChildSource, calls: number): number {

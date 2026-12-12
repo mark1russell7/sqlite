@@ -5,7 +5,7 @@
  *
  * @packageDocumentation
  */
-import { context, SpanKind, SpanStatusCode, trace, type Attributes, type Span, type Tracer } from "@opentelemetry/api";
+import { context, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Attributes, type Context, type Span, type Tracer } from "@opentelemetry/api";
 import { sqliteFault } from "./faults.ts";
 import type { SqlTrace, StatementFacts, StatementSpan, TransactionFacts } from "./trace.ts";
 
@@ -59,9 +59,12 @@ function fail(span: Span, error: unknown): void {
   span.setStatus({ code: SpanStatusCode.ERROR, message: type });
 }
 
-/** This function tells if the active context has a span that records. Only then does a statement get a span. */
-function parentRecords(): boolean {
-  return trace.getSpan(context.active())?.isRecording() === true;
+/**
+ * This function tells if a context has a span that records. Only then does a statement get a span. The root context
+ * has no span. With no SDK, each context is the root context, so the check stops at the first comparison.
+ */
+function records(parent: Context): boolean {
+  return parent !== ROOT_CONTEXT && trace.getSpan(parent)?.isRecording() === true;
 }
 
 /**
@@ -88,7 +91,7 @@ export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
   }
   return {
     statement(facts: () => StatementFacts): StatementSpan | undefined {
-      if (!parentRecords()) return undefined;
+      if (!records(context.active())) return undefined;
       const known = facts();
       const span = tracer.startSpan(known.summary === "" ? "sqlite" : known.summary, { kind: SpanKind.CLIENT, attributes: statementAttributes(known, namespace) });
       return {
@@ -100,7 +103,7 @@ export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
     },
     transaction<T>(facts: TransactionFacts, work: () => T): T {
       const parent = context.active();
-      if (trace.getSpan(parent)?.isRecording() !== true) return work();
+      if (!records(parent)) return work();
       const span = tracer.startSpan(
         facts.kind === "savepoint" ? "SAVEPOINT" : `${facts.kind} transaction`,
         {
