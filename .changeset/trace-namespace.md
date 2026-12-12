@@ -1,5 +1,5 @@
 ---
-"@mark1russell7/sqlite": patch
+"@mark1russell7/sqlite": minor
 ---
 
 The trace of `sqliteTrace` has the option `namespace`. Each statement span and each transaction span then has the attribute `db.namespace` with this name. The default is no attribute. An empty name gives a `RangeError`.
@@ -9,4 +9,4 @@ The trace of `sqliteTrace` has the option `namespace`. Each statement span and e
 - A traced statement makes no closure, and the check of the parent span stops at the root context.
 - The workflow `trace-cost.yml` holds the cost in CI: with no SDK, the trace adds under 2 % to a prepared read. It also gives the cost of a span with an SDK, as a report.
 
-PATCH: a new optional option and a new optional function, before 1.0.0.
+MINOR: before 1.0.0, a breaking change raises MINOR. A statement that you prepare before the SDK starts does not get a span any more. In 0.8.3, it got spans after the SDK started.

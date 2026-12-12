@@ -145,5 +145,6 @@ jobs:
         env:
           # The margin is a ratio of times, trace over no trace, at most the claim 1.02. To set it again, empty
           # TRACE_MARGIN: the read then prints the margin of the jobs (the worst log ratio plus the spread of the jobs).
-          TRACE_MARGIN: ""
+          # 1.0165 is the run limit of 5 jobs of 48 rounds in run 48941763541: the worst job 1.0114, the spread 0.0050.
+          TRACE_MARGIN: "1.0165"
         run: node packages/sqlite/bench/trace-cost.ts verdict "$RUNNER_TEMP/trace-cost"
