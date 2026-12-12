@@ -1,0 +1,179 @@
+# The store comparison (packages/sqlite/compare). It compares three stores of a busy log
+# of record changes on a Windows runner: git with a commit and a push for each change, as a commit queue that pushes
+# each write does it; the event log of this package with synchronous FULL and NORMAL; and Mongo 7 as a replica set of
+# one member, as an app in development has it. For each rung and arm, it measures the write time, the process starts of each write, the
+# memory, several writers at the same time, the history of one record, the backup and the restore, and stops with no
+# warning during writes.
+#
+# The times depend on the runner, so the comparison operates only in CI. A person starts a run:
+#   gh workflow run compare.yml --ref <branch> -f events=10000,100000 -f runners=2
+# A pull request that changes the bench starts one small run, so the bench stays usable.
+name: Compare
+
+on:
+  workflow_dispatch:
+    inputs:
+      events:
+        description: The rungs, as event counts separated by commas, from 100 to 1000000.
+        default: "10000,100000"
+      arms:
+        description: The arms, separated by commas, from git, sqlite, sqlite-normal and mongo.
+        default: "git,sqlite,sqlite-normal,mongo"
+      runners:
+        description: The count of runners, from 1 to 4. Each runner measures each rung and arm.
+        default: "2"
+      os:
+        description: The image of the runners.
+        default: windows-2025
+  # Each pull request starts the workflow, thus the ruleset can ask for "Compare OK". The job changes skips the run of a
+  # pull request that does not change the bench.
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pull-requests: read
+    outputs:
+      match: ${{ steps.changes.outputs.match }}
+    steps:
+      - id: changes
+        uses: mark1russell7/template/.github/actions/changes@07b6c23e2b9df1b144b41e230bf37f70a1f86c2c # main
+        with:
+          paths: |
+            packages/sqlite/compare/**
+            pnpm-lock.yaml
+            .github/workflows/compare.yml
+
+  plan:
+    needs: changes
+    if: needs.changes.outputs.match == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      events: ${{ steps.plan.outputs.events }}
+      arms: ${{ steps.plan.outputs.arms }}
+      os: ${{ steps.plan.outputs.os }}
+      args: ${{ steps.plan.outputs.args }}
+    steps:
+      - name: Make the plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          EVENTS: ${{ inputs.events }}
+          ARMS: ${{ inputs.arms }}
+          RUNNERS: ${{ inputs.runners }}
+          OS: ${{ inputs.os }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            EVENTS=1000; ARMS=git,sqlite,sqlite-normal,mongo; RUNNERS=1; OS=windows-2025
+            args="--writes 20 --writers 2 --writer-writes 10 --crash-trials 2 --history-queries 5"
+          else
+            args="--writes 200 --writers 4 --writer-writes 50 --crash-trials 5 --history-queries 20"
+          fi
+          [[ "$EVENTS" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "::error::events must be numbers separated by commas"; exit 1; }
+          [[ "$ARMS" =~ ^(git|sqlite|sqlite-normal|mongo)(,(git|sqlite|sqlite-normal|mongo))*$ ]] || { echo "::error::arms must be git, sqlite, sqlite-normal or mongo"; exit 1; }
+          [[ "$RUNNERS" =~ ^[1-4]$ ]] || { echo "::error::runners must be 1 to 4"; exit 1; }
+          [[ "$OS" =~ ^(windows|ubuntu)-[0-9a-z.]+$ ]] || { echo "::error::os must be a windows or ubuntu image"; exit 1; }
+          {
+            echo "matrix=$(jq -cn --argjson n "$RUNNERS" '{include: [range(1; $n + 1) as $k | {runner: $k}]}')"
+            echo "events=$EVENTS"
+            echo "arms=$ARMS"
+            echo "os=$OS"
+            echo "args=$args"
+          } >> "$GITHUB_OUTPUT"
+
+  compare:
+    name: Stores on runner ${{ matrix.runner }}
+    needs: plan
+    runs-on: ${{ needs.plan.outputs.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      # The runners are shared by all repositories of the account (the rule runner-budget)
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Get the newest MongoDB 7.0 and its database tools
+        if: ${{ contains(needs.plan.outputs.arms, 'mongo') }}
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Windows) target=windows; tools=windows; ext=zip ;;
+            Linux) target=ubuntu2404; tools=ubuntu2404; ext=tgz ;;
+          esac
+          dir="$RUNNER_TEMP/mongo"
+          mkdir -p "$dir/server" "$dir/tools"
+          server="$(curl -fsSL https://downloads.mongodb.org/full.json | jq -c --arg t "$target" '
+            [.versions[] | select(.production_release == true and (.version | test("^7\\.0\\.[0-9]+$")))
+              | {version, d: (.downloads[] | select(.target == $t and .arch == "x86_64" and .edition == "base"))}]
+            | sort_by(.version | split(".") | map(tonumber)) | last | {version, url: .d.archive.url, sha256: .d.archive.sha256}')"
+          tool="$(curl -fsSL https://downloads.mongodb.org/tools/db/release.json | jq -c --arg t "$tools" '
+            .versions[0] | {version, d: (.downloads[] | select(.name == $t and .arch == "x86_64"))} | {version, url: .d.archive.url, sha256: .d.archive.sha256}')"
+          echo "MongoDB: $server"; echo "Tools: $tool"
+          for spec in "server:$server" "tools:$tool"; do
+            name="${spec%%:*}"; json="${spec#*:}"
+            url="$(jq -r .url <<< "$json")"; sum="$(jq -r .sha256 <<< "$json")"
+            [[ "$url" == https://* && "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no download of $name: $json"; exit 1; }
+            curl -fsSL -o "$dir/$name.$ext" "$url"
+            echo "$sum  $dir/$name.$ext" | sha256sum -c -
+            if [ "$ext" = zip ]; then 7z x -y -bd -o"$dir/$name" "$dir/$name.$ext" > /dev/null; else tar -xzf "$dir/$name.$ext" -C "$dir/$name"; fi
+          done
+          bin="$(dirname "$(find "$dir/server" -name 'mongod*' -path '*bin*' | head -n 1)")"
+          toolsBin="$(dirname "$(find "$dir/tools" -name 'mongodump*' | head -n 1)")"
+          echo "MONGO_BIN=$bin" >> "$GITHUB_ENV"
+          echo "MONGO_TOOLS=$toolsBin" >> "$GITHUB_ENV"
+          "$bin/mongod" --version | head -n 1
+      - name: Measure each rung and arm on this runner
+        env:
+          EVENTS: ${{ needs.plan.outputs.events }}
+          ARMS: ${{ needs.plan.outputs.arms }}
+          ARGS: ${{ needs.plan.outputs.args }}
+          RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.runner }}
+        # ARGS holds only fixed flags of the plan, so its words split on purpose
+        run: >-
+          node --disable-warning=ExperimentalWarning packages/sqlite/compare/run.ts
+          --arms "$ARMS" --events "$EVENTS" $ARGS --runner "$RUNNER_ID"
+          --dir "$RUNNER_TEMP/compare" --records "$RUNNER_TEMP/records"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: compare-runner-${{ matrix.runner }}
+          path: ${{ runner.temp }}/records/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 90
+
+  compare-ok:
+    name: Compare OK
+    if: ${{ !cancelled() }}
+    needs: [changes, plan, compare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: mark1russell7/template/.github/actions/gate-summary@07b6c23e2b9df1b144b41e230bf37f70a1f86c2c # main
+        with:
+          needs: ${{ toJSON(needs) }}
