@@ -20,6 +20,7 @@ type CheckpointData: build/checkpoint-worker.d.ts#CheckpointData
 type CheckpointDatabase: build/checkpoint.d.ts#CheckpointDatabase
 type CheckpointMode: build/checkpoint.d.ts#CheckpointMode
 type CheckpointNote: build/checkpoint-worker.d.ts#CheckpointNote
+type CheckpointOutcome: build/checkpoint-worker.d.ts#CheckpointOutcome
 type CheckpointPorts: build/checkpoint-worker.d.ts#CheckpointPorts
 type CheckpointState: build/checkpoint-worker.d.ts#CheckpointState
 type CheckpointWorker: build/checkpoint-worker.d.ts#CheckpointWorker
@@ -374,6 +375,23 @@ export type CheckpointNote = {
   readonly message: string;
 };
 
+### build/checkpoint-worker.d.ts#CheckpointOutcome
+export type CheckpointOutcome = {
+  readonly kind: "copied";
+  readonly path: string;
+  readonly file: string;
+  readonly ms: number;
+  readonly busy: boolean;
+  readonly log: number;
+  readonly checkpointed: number;
+} | {
+  readonly kind: "fault";
+  readonly path: string;
+  readonly file: string;
+  readonly ms: number;
+  readonly message: string;
+};
+
 ### build/checkpoint-worker.d.ts#CheckpointPorts
 export interface CheckpointPorts {
   checkpoint(path: string): Checkpointed;
@@ -393,6 +411,9 @@ export interface CheckpointState {
 export interface CheckpointWorker {
   readonly ready: Promise<void>;
   stop(): Promise<void>;
+  pause(): Promise<void>;
+  resume(): void;
+  round(): Promise<readonly CheckpointOutcome[]>;
 }
 
 ### build/checkpoint-worker.d.ts#CheckpointWorkerOptions
@@ -417,7 +438,7 @@ export declare const SLOW_CHECKPOINT_MS = 5e3;
 export declare const WAL_BEHIND_PAGES = 16384;
 
 ### build/checkpoint-worker.d.ts#checkpointRound
-export declare function checkpointRound(data: CheckpointData, ports: CheckpointPorts, state: CheckpointState): void;
+export declare function checkpointRound(data: CheckpointData, ports: CheckpointPorts, state: CheckpointState): CheckpointOutcome[];
 
 ### build/checkpoint-worker.d.ts#startCheckpointWorker
 export declare function startCheckpointWorker(options: CheckpointWorkerOptions): CheckpointWorker;

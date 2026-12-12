@@ -297,6 +297,30 @@ if (hasNoopCheckpoint(db)) {
 - `NOOP` needs SQLite 3.51.0 or newer (`NOOP_CHECKPOINT_SQLITE`). An older SQLite does a `PASSIVE` checkpoint for a mode that it does not know, so the function throws there.
 - When a different connection does a checkpoint at the same time, `busy` is true, and the counts are sometimes `-1`.
 
+### The worker of checkpoints
+
+`startCheckpointWorker` does a passive checkpoint of each WAL file in a worker thread, at each `everyMs`. Thus no commit of the main thread copies the log. The copy and its sync still use the disk. A step of the main thread that must not share the disk with them pauses the worker:
+
+```ts
+import { setAutocheckpoint, startCheckpointWorker } from "@mark1russell7/sqlite";
+
+const worker = startCheckpointWorker({ files: ["data/app.db"], onNote: report });
+await worker.ready;
+setAutocheckpoint(db, 0);
+
+await worker.pause();
+try {
+  deleteOldRows(db);
+} finally {
+  worker.resume();
+}
+const [outcome] = await worker.round();
+```
+
+- The promise of `pause` resolves when no round runs. A round in progress ends first. Each pause needs one `resume`.
+- `round` does one round on request, also in a pause. It gives the outcome of each file with a WAL file: `copied` with the counts of the log, or `fault` with its message.
+- After the stop or the end of the worker, `pause` and `round` reject.
+
 ## The clear of a database
 
 A cache that makes its tables again for a new schema uses `clearDatabase`. The function drops each view and each table, and sets `user_version` to 0:
