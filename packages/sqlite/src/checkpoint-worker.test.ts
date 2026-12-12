@@ -7,10 +7,13 @@ import { setAutocheckpoint } from "./checkpoint.ts";
 import {
   checkpointRound,
   checkpointSource,
+  checkpointWorker,
   startCheckpointWorker,
   type CheckpointData,
   type CheckpointNote,
   type CheckpointPorts,
+  type CheckpointReply,
+  type CheckpointRequest,
   type CheckpointState,
 } from "./checkpoint-worker.ts";
 import { openDatabase } from "./database.ts";
@@ -68,7 +71,11 @@ describe("the round of checkpoints", () => {
     ]);
     const state: CheckpointState = { behind: new Set(), faults: new Map() };
     const round = ports(results, new Set(["/data/main.sqlite-wal", "/data/readings.sqlite-wal"]));
-    checkpointRound(DATA, round, state);
+    // The round gives the outcome of each checkpoint, also of a fault.
+    expect(checkpointRound(DATA, round, state)).toEqual([
+      { kind: "copied", path: "/data/main.sqlite", file: "main.sqlite", ms: 10, busy: false, log: 150, checkpointed: 20 },
+      { kind: "fault", path: "/data/readings.sqlite", file: "readings.sqlite", ms: 10, message: "disk I/O error" },
+    ]);
     checkpointRound(DATA, round, state);
     // Each note comes at a change only.
     expect(round.notes).toEqual([
@@ -86,6 +93,43 @@ describe("the round of checkpoints", () => {
     const round = { ...ports(new Map(), new Set(["/data/main.sqlite-wal"]), 2500), list: (): never => { throw new Error("ENOENT"); } };
     checkpointRound(DATA, round, { behind: new Set(), faults: new Map() });
     expect(round.notes).toEqual([{ kind: "slow", file: "main.sqlite", ms: 2500 }]);
+  });
+});
+
+describe("the pause and the round on request of the body of the worker", () => {
+  it("does no round of the timer in a pause, does a round on request also in a pause, and starts the timer again at the resume", () => {
+    vi.useFakeTimers();
+    try {
+      const round = ports(new Map([["/data/main.sqlite", { busy: false, log: 40, checkpointed: 40 }]]), new Set(["/data/main.sqlite-wal"]));
+      const replies: CheckpointReply[] = [];
+      let receive: (request: CheckpointRequest) => void = () => undefined;
+      checkpointWorker(DATA, {
+        ...round,
+        ready: () => undefined,
+        listen: (to) => {
+          receive = to;
+        },
+        reply: (reply) => replies.push(reply),
+      });
+      vi.advanceTimersByTime(DATA.everyMs);
+      expect(round.done).toEqual(["/data/main.sqlite"]);
+      // The reply of a pause comes at once, because a round is synchronous.
+      receive({ kind: "pause", id: 1 });
+      expect(replies).toEqual([{ kind: "paused", id: 1 }]);
+      vi.advanceTimersByTime(3 * DATA.everyMs);
+      expect(round.done).toHaveLength(1);
+      receive({ kind: "round", id: 2 });
+      expect(replies[1]).toEqual({
+        kind: "round-end",
+        id: 2,
+        outcomes: [{ kind: "copied", path: "/data/main.sqlite", file: "main.sqlite", ms: 10, busy: false, log: 40, checkpointed: 40 }],
+      });
+      receive({ kind: "resume" });
+      vi.advanceTimersByTime(DATA.everyMs);
+      expect(round.done).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -132,6 +176,40 @@ describe("the worker of checkpoints", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("does no round of the timer in a pause, a round on request copies the log, and a stopped worker refuses each request", async () => {
+    const path = join(folder(), "store.sqlite");
+    const db = openDatabase(path, { wal: true, synchronous: "NORMAL" });
+    const worker = startCheckpointWorker({ files: [path], everyMs: 20, onNote: () => undefined });
+    try {
+      setAutocheckpoint(db, 0);
+      db.exec("CREATE TABLE rows (n INTEGER PRIMARY KEY, body TEXT NOT NULL)");
+      // Two pauses need two resumes.
+      await Promise.all([worker.pause(), worker.pause()]);
+      const insert = db.prepare("INSERT INTO rows (body) VALUES (?)");
+      for (let n = 0; n < 200; n += 1) insert.run("x".repeat(1000));
+      const before = statSync(path).size;
+      worker.resume();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      // Ten periods of the timer give no copy in the pause.
+      expect(statSync(path).size).toBe(before);
+      const [outcome, ...others] = await worker.round();
+      expect(others).toEqual([]);
+      expect(outcome).toMatchObject({ kind: "copied", file: "store.sqlite", busy: false });
+      expect(outcome?.kind === "copied" && outcome.log > 0 && outcome.checkpointed === outcome.log).toBe(true);
+      expect(statSync(path).size).toBeGreaterThan(before + 100_000);
+      // After the last resume, the rounds of the timer copy the log again.
+      worker.resume();
+      for (let n = 0; n < 200; n += 1) insert.run("y".repeat(1000));
+      const resumed = statSync(path).size;
+      await vi.waitFor(() => expect(statSync(path).size).toBeGreaterThan(resumed + 100_000), { timeout: 10_000, interval: 20 });
+    } finally {
+      await worker.stop();
+      db.close();
+    }
+    await expect(worker.round()).rejects.toThrow("ended");
+    await expect(worker.pause()).rejects.toThrow("ended");
   });
 });
 

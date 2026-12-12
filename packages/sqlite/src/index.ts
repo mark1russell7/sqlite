@@ -107,6 +107,7 @@ export {
   WAL_BEHIND_PAGES,
   type CheckpointData,
   type CheckpointNote,
+  type CheckpointOutcome,
   type CheckpointPorts,
   type CheckpointState,
   type CheckpointWorker,
