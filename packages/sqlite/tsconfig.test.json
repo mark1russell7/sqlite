@@ -18,6 +18,7 @@
     "*.config.ts",
     "crash/**/*",
     "scale/**/*",
+    "bench/**/*",
     "power/**/*"
   ],
   "exclude": []

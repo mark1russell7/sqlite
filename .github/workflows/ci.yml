@@ -44,6 +44,13 @@ jobs:
     permissions:
       contents: read
 
+  # The trace-cost gate of the home (trace-cost.yml). It runs only when a pull request changes the read path, the bench,
+  # the lock file or the workflow.
+  trace-cost:
+    uses: ./.github/workflows/trace-cost.yml
+    permissions:
+      contents: read
+
   # Each preset of `pnpm package add` makes a package, and that package passes its typecheck and its tests.
   # The tests of the preset service hold its entry to describe() and lint() of @mark1russell7/service (OTH-5).
   # A test of the CLI compares this list with the presets of the CLI.
@@ -165,7 +172,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: ${{ !cancelled() }}
-    needs: [ci, oldest-node, crash, presets, stamp, site]
+    needs: [ci, oldest-node, crash, trace-cost, presets, stamp, site]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
