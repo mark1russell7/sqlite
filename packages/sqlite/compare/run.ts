@@ -253,7 +253,8 @@ async function measure(arm: Arm, events: number): Promise<CompareRecord> {
         errors: concurrentErrors,
         error: results.find((each) => each.error !== "")?.error ?? "",
         wallMs: concurrentWall,
-        perSecond: good / (concurrentWall / 1000),
+        // The writes each second count from the first write to the last acknowledgement of each writer, not its start
+        perSecond: good / (Math.max(...results.map((each) => each.wallMs)) / 1000),
         latency: latencyOf(results.flatMap((each) => each.ms)),
       },
       history: {
