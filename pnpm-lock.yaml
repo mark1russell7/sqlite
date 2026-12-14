@@ -199,7 +199,7 @@ importers:
         version: 0.4.0(@swc/core@1.16.30)(dependency-cruiser@18.9.1)
       '@mark1russell7/conventions':
         specifier: ^0.68.0
-        version: 0.68.0
+        version: 0.68.1
       '@mark1russell7/cue':
         specifier: ^2.0.0
         version: 2.1.5
@@ -674,8 +674,8 @@ packages:
     resolution: {integrity: sha512-gUZF7TJ4cQRvh4V3jQNSIzRNzMpGcI8u9MdfGbrR7rE7pkiOB+xbM45b3EWwK0YXu2FQpDEHUx/JjIQIMDOIXg==}
     engines: {node: '>=22'}
 
-  '@mark1russell7/conventions@0.68.0':
-    resolution: {integrity: sha512-odynKQuJ+mIKOQyrycBjNPpFtzKSNApVjRde3qa2kb3WoKPl9bD9p3HFA3QtP+Wdxirk5wzOgLREYRp7M+YEEw==}
+  '@mark1russell7/conventions@0.68.1':
+    resolution: {integrity: sha512-4ddkmdfi/EEmYfi4sMD+uMQkbK/Jz5QLPbfJZlaM2uSkWkDEpsO62+3GJewFTWIjJwI0XfUE/OboQLYtcwWRlA==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -2993,7 +2993,7 @@ snapshots:
 
   '@mark1russell7/api-report@0.5.38':
     dependencies:
-      '@mark1russell7/conventions': 0.68.0
+      '@mark1russell7/conventions': 0.68.1
 
   '@mark1russell7/boundaries@0.4.0(@swc/core@1.16.30)(dependency-cruiser@18.9.1)':
     optionalDependencies:
@@ -3002,7 +3002,7 @@ snapshots:
 
   '@mark1russell7/code-shape@0.0.2': {}
 
-  '@mark1russell7/conventions@0.68.0':
+  '@mark1russell7/conventions@0.68.1':
     dependencies:
       '@mark1russell7/code-shape': 0.0.2
       '@mark1russell7/text': 0.0.38
