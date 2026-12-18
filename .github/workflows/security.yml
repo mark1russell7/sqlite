@@ -49,4 +49,4 @@ jobs:
         with:
           sparse-checkout: .github/actions
           persist-credentials: false
-      - uses: mark1russell7/template/.github/actions/security-scan@3aad42944e14dd8d786a90d4672c2d9f3bcb61cc # main
+      - uses: mark1russell7/template/.github/actions/security-scan@c07c57eedd5d2f2583819d19305771d0663e5b47 # main
