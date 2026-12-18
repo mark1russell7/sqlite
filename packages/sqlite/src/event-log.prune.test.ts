@@ -189,6 +189,20 @@ describe("redact", () => {
     expect(log.append(note("c", 3))).toEqual({ kind: "added", seq: 3 });
   });
 
+  it("gives redacted for an id that comes again with an earlier time and a different type", () => {
+    // A redacted event keeps its id. Thus a second append of that id changes nothing, whatever its body, time and type.
+    const log = open();
+    expect(log.append(note("c", 2, "x"))).toEqual({ kind: "added", seq: 1 });
+    log.redact("c", { reason: "erase", at: "R1" });
+    expect(log.append(note("e", 6, "x"))).toEqual({ kind: "added", seq: 2 });
+    expect(log.append(note("c", 1, "y", "other text"))).toEqual({ kind: "redacted", seq: 1 });
+    expect(log.head()).toBe(2);
+    expect(ids(log.read())).toEqual(["e"]);
+    expect(log.counts()).toEqual(new Map([["x", 1]]));
+    expect(log.redactions().map((each) => [each.seq, each.id, each.type, each.at])).toEqual([[1, "c", "x", time(2)]]);
+    expect(log.lowWater("y")).toBeUndefined();
+  });
+
   it("gives the first redaction for a second redaction, and undefined for an id that the log does not have", () => {
     const log = open();
     log.append(note("a", 1));

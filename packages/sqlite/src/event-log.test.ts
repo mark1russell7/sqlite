@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
 import { BrokenLogError, EVENT_LOG_SCHEMA_VERSION, eventLog, type EventLog, type LogRecord } from "./event-log.ts";
@@ -298,6 +300,41 @@ describe("reads", () => {
     log.appendAll([note("a"), note("b")]);
     expect(log.get("b")).toEqual({ seq: 2, event: note("b") });
     expect(log.head()).toBe(2);
+    log.close();
+  });
+
+  it("reads each event when a garbage collection comes during a long read", { timeout: 60_000 }, () => {
+    // On Node.js 22.13, a collection during StatementSync.iterate() can finalize the statement of the iterator. The
+    // read loop must be long, so that V8 optimizes it: optimized code does not keep a value that no code reads later.
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    expect(typeof collect).toBe("function");
+    const total = 50_000;
+    const log = openEventLog(":memory:", parse);
+    log.appendAll(Array.from({ length: total }, (_, n) => note(`e${String(n + 1)}`, "", n % 2 === 0 ? "even" : "odd")));
+    for (let round = 0; round < 2; round++) {
+      let read = 0;
+      let last = 0;
+      for (const entry of log.entries()) {
+        read++;
+        expect(entry.seq).toBe(last + 1);
+        last = entry.seq;
+        if (read % 1000 === 0) collect();
+      }
+      expect(read).toBe(total);
+    }
+    log.close();
+  });
+
+  it("keeps the order, the types and the limit across the pages of a read", () => {
+    const log = openEventLog(":memory:", parse);
+    log.appendAll(Array.from({ length: 2500 }, (_, n) => note(`e${String(n + 1)}`, "", n % 3 === 0 ? "third" : "other")));
+    const thirds = [...log.entries({ types: ["third"], after: 10 })].map((entry) => entry.seq);
+    expect(thirds).toEqual(Array.from({ length: 830 }, (_, n) => 13 + 3 * n));
+    expect([...log.entries({ after: 100, limit: 1200 })].map((entry) => entry.seq)).toEqual(Array.from({ length: 1200 }, (_, n) => 101 + n));
+    expect([...log.entries({ limit: 500 })]).toHaveLength(500);
+    expect([...log.entries({ limit: 1000 })]).toHaveLength(1000);
+    expect([...log.entries({ after: 2000 })]).toHaveLength(500);
     log.close();
   });
 
