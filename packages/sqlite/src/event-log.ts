@@ -271,6 +271,9 @@ export const EVENT_LOG_SCHEMA_VERSION: number = logSteps("events").length;
 /** The default name of the table of a log. */
 export const DEFAULT_TABLE = "events";
 
+/** The count of rows in one page of a read. */
+const READ_ROWS = 500;
+
 /** This function throws when a name cannot be the table of a log. The salvage of a log uses it too. */
 export function checkTable(table: string): void {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table) || table.toLowerCase().startsWith("sqlite_") || table === SCHEMA_VERSIONS_TABLE) {
@@ -392,7 +395,7 @@ export function eventLog<E extends LogRecord>(db: SqlConnection, options: EventL
 export function attach<E extends LogRecord>(db: SqlConnection, table: string, parse: (value: unknown) => E, equal: Equal<E> | undefined, nested: Nested): EventLog<E> {
   const insert = db.prepare(`INSERT INTO ${table} (id, at, type, body) VALUES (?, ?, ?, ?)`);
   const byId = db.prepare(`SELECT seq, id, at, type, body, redacted FROM ${table} WHERE id = ?`);
-  const readSql = `SELECT seq, body FROM ${table} WHERE seq > ? AND (? IS NULL OR type IN (SELECT value FROM json_each(?))) AND redacted IS NULL ORDER BY seq LIMIT ?`;
+  const readPage = db.prepare(`SELECT seq, body FROM ${table} WHERE seq > ? AND (? IS NULL OR type IN (SELECT value FROM json_each(?))) AND redacted IS NULL ORDER BY seq LIMIT ?`);
   const headSql = `SELECT COALESCE(MAX(seq), 0) AS head FROM ${table}`;
   const lowWaterOf = db.prepare(`SELECT at FROM ${table}_low_water WHERE (every = 1 OR (every = 0 AND type = ?)) AND at >= ? ORDER BY at DESC LIMIT 1`);
   // The range of a prune: a time, then the list of types two times, or NULL two times for each type
@@ -521,10 +524,20 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     checkWhole("The position after", after, 0);
     if (options.limit !== undefined) checkWhole("The limit of a read", options.limit, 1);
     const types = options.types === undefined ? null : JSON.stringify(options.types);
-    // The generator keeps the statement: without a reference, node:sqlite of Node.js 22.13 can finalize it during the read
-    const statement = db.prepare(readSql);
-    const rows = statement.iterate(after, types, types, options.limit ?? -1) as Iterable<{ seq: number; body: string }>;
-    for (const row of rows) yield { seq: row.seq, event: decode(row) };
+    // The read takes pages of rows with all(), not iterate(). On Node.js 22.13, a garbage collection during an iterate()
+    // can finalize the statement of the iterator, and the read then stops with ERR_INVALID_STATE.
+    let last = after;
+    let left = options.limit ?? Number.POSITIVE_INFINITY;
+    while (left > 0) {
+      const size = Math.min(READ_ROWS, left);
+      const rows = readPage.all(last, types, types, size) as { seq: number; body: string }[];
+      for (const row of rows) {
+        last = row.seq;
+        left--;
+        yield { seq: row.seq, event: decode(row) };
+      }
+      if (rows.length < size) return;
+    }
   }
 
   return {
