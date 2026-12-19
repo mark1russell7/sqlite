@@ -18,7 +18,7 @@
  * of the job.
  *
  * The ruleset of `main` asks for the check `Compare OK`, so a pull request that breaks the bench does not merge. No
- * measured time fails the check. An error of a store or a tool fails it, and a step that does not end fails it.
+ * measured time fails the check. An error that stops the driver fails it, and a step that does not end fails it.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
