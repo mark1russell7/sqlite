@@ -253,8 +253,8 @@ export interface CheckpointTelemetryOptions {
  *   `sqlite.checkpoint.files` and a count of each kind of outcome, for example `sqlite.checkpoint.busy`.
  * - Each request adds its time in seconds to the histogram `CHECKPOINT_REQUEST_DURATION`, with `db.system.name`,
  *   `db.operation.name` and `error.type` for a request that failed. No attribute holds a path.
- * - Each request emits one log record through `@mark1russell7/otel-ts/log` in the context of its span: INFO, WARN when an
- *   outcome is a fault, and ERROR with the error record for a request that failed.
+ * - Each request emits one log record through `@mark1russell7/otel-ts/log` in the context of its span. The level is INFO,
+ *   WARN when an outcome is a fault, and ERROR with the error record for a request that failed.
  *
  * @param options - The tracer, the meter provider and the logger provider.
  */

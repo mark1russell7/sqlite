@@ -12,9 +12,9 @@
  *   checkpoint stops in its time.
  * - A pause stops the rounds of the timer. The function `round` does one round when the caller asks. Thus a step of the
  *   caller that must not share the disk with a copy and its sync has no checkpoint in its time.
- * - After a full copy, the next write starts the log again at its first page, and SQLite syncs the new header of the log
- *   on the thread of that write. The function `startLog` does that write on the connection of the worker. Thus the
- *   main thread does not hold the event loop for the sync.
+ * - After a full copy, the next write starts the log again at its first page. SQLite syncs the new header of the log on
+ *   the thread of that write. The function `startLog` does that write on the connection of the worker. Thus the main
+ *   thread does not hold the event loop for the sync.
  *
  * @packageDocumentation
  */
@@ -93,14 +93,14 @@ export type LogStartOutcome =
   | (LogStart & { readonly path: string; readonly file: string; readonly ms: number })
   | { readonly kind: "fault"; readonly path: string; readonly file: string; readonly ms: number; readonly message: string };
 
-/** A request to the worker: a pause of the rounds of the timer, the end of the pause, one round on request, or a log start. */
+/** A request to the worker: a pause of the timer rounds, the end of the pause, a round on request, or a log start. */
 export type CheckpointRequest =
   | { readonly kind: "pause"; readonly id: number }
   | { readonly kind: "resume" }
   | { readonly kind: "round"; readonly id: number }
   | { readonly kind: "start-log"; readonly id: number };
 
-/** The reply of the worker to a request with an id: the start of the pause, the outcomes of the round, or the outcomes of the log start. */
+/** The reply of the worker to a request with an id: the pause start, or the outcomes of a round or a log start. */
 export type CheckpointReply =
   | { readonly kind: "paused"; readonly id: number }
   | { readonly kind: "round-end"; readonly id: number; readonly outcomes: readonly CheckpointOutcome[] }
@@ -133,8 +133,8 @@ export interface CheckpointState {
 }
 
 /**
- * This function gives each database file of a round that has a WAL file: the files of the data, and each `.sqlite` file of
- * each folder. A folder that is not there has no file. The file is the name of the file, with no folder.
+ * This function gives each database file of a round that has a WAL file. These are the files of the data, and each
+ * `.sqlite` file of each folder. A folder that is not there has no file. The file is the name of the file, with no folder.
  *
  * The worker has the text of this function. Thus the function uses only its arguments.
  */
@@ -435,11 +435,11 @@ export interface CheckpointWorker {
   /**
    * This function starts the log of each file with a WAL file again, on the connection of the worker, also in a pause.
    * The worker first copies the log with a passive checkpoint. Only when the copy is full does it write. Then the next
-   * write of the caller does not start the log, and it does not sync the header of the log on the thread of the caller.
+   * write of the caller does not start the log. Thus it does not sync the header of the log on the thread of the caller.
    *
-   * Call it after a full copy, for example after a `round` with `checkpointed` equal to `log`, and before the next write.
-   * The worker does not wait for a lock: a lock of a different connection gives the outcome `busy`, and the caller then
-   * starts the log at its next write. The promise rejects when the worker ended.
+   * Use it after a full copy and before the next write. An example is after a `round` with `checkpointed` equal to `log`.
+   * The worker does not wait for a lock. A lock of a different connection gives the outcome `busy`. Then the next write of
+   * the caller starts the log. The promise rejects when the worker ended.
    */
   startLog(): Promise<readonly LogStartOutcome[]>;
 }
