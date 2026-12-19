@@ -1,14 +1,17 @@
+import * as fs from "node:fs";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Checkpointed } from "./checkpoint.ts";
-import { setAutocheckpoint } from "./checkpoint.ts";
+import { checkpoint, setAutocheckpoint } from "./checkpoint.ts";
 import {
   checkpointRound,
   checkpointSource,
   checkpointWorker,
+  logSaltOf,
   startCheckpointWorker,
+  startLogOf,
   type CheckpointData,
   type CheckpointNote,
   type CheckpointPorts,
@@ -93,6 +96,136 @@ describe("the round of checkpoints", () => {
     const round = { ...ports(new Map(), new Set(["/data/main.sqlite-wal"]), 2500), list: (): never => { throw new Error("ENOENT"); } };
     checkpointRound(DATA, round, { behind: new Set(), faults: new Map() });
     expect(round.notes).toEqual([{ kind: "slow", file: "main.sqlite", ms: 2500 }]);
+  });
+});
+
+describe("the start of the log in a round", () => {
+  it("asks the checkpoint for the start only when the request asks, and keeps its time out of the time of the checkpoint", () => {
+    const asked: (boolean | undefined)[] = [];
+    const base = ports(new Map(), new Set(["/data/main.sqlite-wal"]), 250);
+    const round: CheckpointPorts = {
+      ...base,
+      checkpoint: (path, startLog) => {
+        asked.push(startLog);
+        const copied = { ...base.checkpoint(path), log: 7, checkpointed: 7 };
+        return startLog === true ? { ...copied, logStart: { started: true, ms: 200 } } : copied;
+      },
+    };
+    const state: CheckpointState = { behind: new Set(), faults: new Map() };
+    const copied = { kind: "copied", path: "/data/main.sqlite", file: "main.sqlite", busy: false, log: 7, checkpointed: 7 };
+    expect(checkpointRound(DATA, round, state)).toEqual([{ ...copied, ms: 250 }]);
+    expect(checkpointRound(DATA, round, state, true)).toEqual([{ ...copied, ms: 50, logStart: { started: true, ms: 200 } }]);
+    expect(asked).toEqual([false, true]);
+  });
+
+  it("does not start the log when a different connection has the write lock, and throws each other fault", () => {
+    const failing = (errcode: number): Parameters<typeof startLogOf>[0] => ({
+      exec: (sql) => {
+        if (sql === "BEGIN IMMEDIATE") throw Object.assign(new Error("a fault of SQLite"), { errcode });
+      },
+      prepare: () => ({ get: () => undefined }),
+      close: () => undefined,
+    });
+    expect(startLogOf(failing(5), () => 1).started).toBe(false);
+    // 261 is SQLITE_BUSY_RECOVERY, and 10 is SQLITE_IOERR.
+    expect(startLogOf(failing(261), () => 1).started).toBe(false);
+    expect(() => startLogOf(failing(10), () => 1)).toThrow("a fault of SQLite");
+  });
+
+  /** This function gives a database with 50 rows in its log, and a worker that does rounds only on request. */
+  const withLog = async (test: (parts: { path: string; salt: () => number | undefined; write: () => void; db: ReturnType<typeof openDatabase>; worker: ReturnType<typeof startCheckpointWorker> }) => Promise<void>): Promise<void> => {
+    const path = join(folder(), "store.sqlite");
+    const db = openDatabase(path, { wal: true, synchronous: "NORMAL" });
+    const worker = startCheckpointWorker({ files: [path], everyMs: 600_000, onNote: () => undefined });
+    try {
+      setAutocheckpoint(db, 0);
+      db.exec("CREATE TABLE rows (n INTEGER PRIMARY KEY, body TEXT NOT NULL); PRAGMA user_version = 7");
+      const insert = db.prepare("INSERT INTO rows (body) VALUES (?)");
+      const write = (): void => void insert.run("x".repeat(1000));
+      for (let n = 0; n < 50; n += 1) write();
+      await test({ path, salt: () => logSaltOf(fs, path), write, db, worker });
+    } finally {
+      await worker.stop();
+      db.close();
+    }
+  };
+
+  it("is on the thread of the next write after a round with no option", async () => {
+    await withLog(async ({ salt, write, worker }) => {
+      const first = salt();
+      const [outcome] = await worker.round();
+      expect(outcome).not.toHaveProperty("logStart");
+      expect(salt()).toBe(first);
+      // The write of the main thread starts the log, so it does the sync of the new header.
+      write();
+      expect(salt()).not.toBe(first);
+    });
+  });
+
+  it("is on the worker with the option, so no write of the main thread starts the log", async () => {
+    await withLog(async ({ salt, write, db, worker }) => {
+      await worker.pause();
+      for (let step = 0; step < 5; step += 1) {
+        const before = salt();
+        const [outcome] = await worker.round({ startLog: true });
+        expect(outcome).toMatchObject({ kind: "copied", busy: false, logStart: { started: true } });
+        const started = salt();
+        expect(started).not.toBe(before);
+        write();
+        expect(salt()).toBe(started);
+      }
+      // The start changes no data and no version of the schema.
+      expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+      expect(db.prepare("SELECT count(*) AS count FROM rows").get()).toEqual({ count: 55 });
+      expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    });
+  });
+
+  it("starts an empty log too, for example after a checkpoint with TRUNCATE", async () => {
+    await withLog(async ({ salt, write, db, worker }) => {
+      checkpoint(db, "TRUNCATE");
+      expect(salt()).toBeUndefined();
+      const [outcome] = await worker.round({ startLog: true });
+      expect(outcome).toMatchObject({ kind: "copied", logStart: { started: true } });
+      const started = salt();
+      expect(started).toBeDefined();
+      write();
+      expect(salt()).toBe(started);
+    });
+  });
+
+  it("tells that the log did not start: a write in progress, a reader of the log, and a page that waits for a copy", async () => {
+    await withLog(async ({ path, salt, write, db, worker }) => {
+      const first = salt();
+      const startOf = async (): Promise<unknown> => {
+        const [outcome] = await worker.round({ startLog: true });
+        return outcome?.kind === "copied" ? outcome : undefined;
+      };
+      db.exec("BEGIN IMMEDIATE");
+      expect(await startOf()).toMatchObject({ logStart: { started: false } });
+      db.exec("ROLLBACK");
+      expect(salt()).toBe(first);
+      // That round copied the log, so this write starts it. Then a reader holds the snapshot of the new log.
+      write();
+      const before = salt();
+      expect(before).not.toBe(first);
+      const reader = openDatabase(path);
+      try {
+        reader.exec("BEGIN");
+        reader.prepare("SELECT count(*) FROM rows").get();
+        expect(await startOf()).toMatchObject({ logStart: { started: false } });
+        // The pages of this write are after the snapshot of the reader, so they wait for a copy.
+        write();
+        const waiting = await startOf();
+        expect(waiting).toMatchObject({ logStart: { started: false, ms: 0 } });
+        expect(salt()).toBe(before);
+        reader.exec("COMMIT");
+      } finally {
+        reader.close();
+      }
+      expect(await startOf()).toMatchObject({ logStart: { started: true } });
+      expect(salt()).not.toBe(before);
+    });
   });
 });
 
