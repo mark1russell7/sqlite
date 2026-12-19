@@ -1,7 +1,7 @@
 /**
  * The spans of a connection on the API of OpenTelemetry: a CLIENT span for each statement and for each transaction.
- * Each prune and each redaction of a log gets an INTERNAL span and a log record. The spans have the attributes of the
- * database conventions. This entry is the only part of the package that imports `@opentelemetry/api` and
+ * Each prune and each redaction of a log gets an INTERNAL span and a log record. Each request to the worker of checkpoints
+ * gets an INTERNAL span, a duration metric and a log record. The spans have the attributes of the database conventions. This entry is the only part of the package that imports `@opentelemetry/api` and
  * `@mark1russell7/otel-ts`.
  *
  * @packageDocumentation
@@ -9,6 +9,7 @@
 import { diagnostics, type Diagnostics, type DiagnosticsOptions } from "@mark1russell7/otel-ts/log";
 import {
   context,
+  metrics,
   ProxyTracer,
   ProxyTracerProvider,
   ROOT_CONTEXT,
@@ -17,9 +18,11 @@ import {
   trace,
   type Attributes,
   type Context,
+  type MeterProvider,
   type Span,
   type Tracer,
 } from "@opentelemetry/api";
+import type { CheckpointOutcome, CheckpointRequestKind, CheckpointTelemetry, LogStartOutcome } from "./checkpoint-worker.ts";
 import { sqliteFault } from "./faults.ts";
 import type { OperationFacts, OperationSpan, SqlTrace, StatementFacts, StatementSpan, TransactionFacts } from "./trace.ts";
 
@@ -73,7 +76,7 @@ function fail(span: Span, error: unknown): void {
     span.setStatus({ code: SpanStatusCode.ERROR, message: `SQLite fault ${fault.kind}` });
     return;
   }
-  const type = error instanceof Error ? error.constructor.name || error.name : "_OTHER";
+  const type = errorType(error);
   span.setAttribute("error.type", type);
   span.setStatus({ code: SpanStatusCode.ERROR, message: type });
 }
@@ -220,4 +223,80 @@ export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
       return result;
     },
   };
+}
+
+/** The name of the histogram of the time of each request to the worker of checkpoints, in seconds. */
+export const CHECKPOINT_REQUEST_DURATION = "sqlite.checkpoint.request.duration";
+
+/** The kinds of outcomes of each kind of request, in a fixed order. Each kind gives one count attribute, also for 0. */
+const OUTCOME_KINDS: Readonly<Record<CheckpointRequestKind, readonly string[]>> = {
+  round: ["copied", "fault"],
+  "start-log": ["started", "held", "busy", "pending", "fault"],
+};
+
+/** The options of `checkpointTelemetry`. */
+export interface CheckpointTelemetryOptions {
+  /** This value is the tracer of the spans. The default is the tracer `@mark1russell7/sqlite` of the global provider. */
+  readonly tracer?: Tracer | undefined;
+  /** This value is the meter provider of the duration metric. The default is the global meter provider. */
+  readonly meterProvider?: MeterProvider | undefined;
+  /** This value is the logger provider of the log record of each request. The default is the global logger provider. */
+  readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
+}
+
+/**
+ * This function gives the telemetry of the requests to the worker of checkpoints, for the option `telemetry` of
+ * `startCheckpointWorker`.
+ *
+ * - Each request gets an INTERNAL span, a child of the active span at the call. The name is `checkpoint round` or
+ *   `checkpoint start-log`. The attributes are `db.system.name`, `db.operation.name`, the count of files
+ *   `sqlite.checkpoint.files` and a count of each kind of outcome, for example `sqlite.checkpoint.busy`.
+ * - Each request adds its time in seconds to the histogram `CHECKPOINT_REQUEST_DURATION`, with `db.system.name`,
+ *   `db.operation.name` and `error.type` for a request that failed. No attribute holds a path.
+ * - Each request emits one log record through `@mark1russell7/otel-ts/log` in the context of its span: INFO, WARN when an
+ *   outcome is a fault, and ERROR with the error record for a request that failed.
+ *
+ * @param options - The tracer, the meter provider and the logger provider.
+ */
+export function checkpointTelemetry(options: CheckpointTelemetryOptions = {}): CheckpointTelemetry {
+  const tracer = options.tracer ?? trace.getTracer(SQLITE_TRACER);
+  const meter = (options.meterProvider ?? metrics.getMeterProvider()).getMeter(SQLITE_TRACER);
+  const duration = meter.createHistogram(CHECKPOINT_REQUEST_DURATION, { unit: "s", description: "The time of one request to the worker of checkpoints." });
+  const log = diagnostics(SQLITE_TRACER, options.loggerProvider === undefined ? {} : { provider: options.loggerProvider });
+  return {
+    request(kind: CheckpointRequestKind) {
+      const parent = context.active();
+      const name = `checkpoint ${kind}`;
+      const base = { "db.system.name": "sqlite", "db.operation.name": kind };
+      const span = tracer.startSpan(name, { kind: SpanKind.INTERNAL, attributes: base }, parent);
+      const from = performance.now();
+      let ended = false;
+      return {
+        end(outcomes: readonly (CheckpointOutcome | LogStartOutcome)[], error?: unknown): void {
+          if (ended) return;
+          ended = true;
+          const seconds = (performance.now() - from) / 1000;
+          const facts: Record<string, string | number | boolean> = { ...base, "sqlite.checkpoint.files": outcomes.length };
+          for (const outcome of OUTCOME_KINDS[kind]) facts[`sqlite.checkpoint.${outcome}`] = outcomes.filter((one) => one.kind === outcome).length;
+          span.setAttributes(facts);
+          context.with(trace.setSpan(parent, span), () => {
+            if (error !== undefined) {
+              fail(span, error);
+              log.error(`The request ${name} failed.`, error, facts);
+            } else if (Number(facts["sqlite.checkpoint.fault"]) > 0) log.warn(name, facts);
+            else log.info(name, facts);
+          });
+          duration.record(seconds, error === undefined ? base : { ...base, "error.type": errorType(error) });
+          span.end();
+        },
+      };
+    },
+  };
+}
+
+/** This function gives the `error.type` of an error: the kind of a fault of SQLite, or the name of the class of the error. */
+function errorType(error: unknown): string {
+  const fault = sqliteFault(error);
+  if (fault !== undefined) return fault.kind;
+  return error instanceof Error ? error.constructor.name || error.name : "_OTHER";
 }

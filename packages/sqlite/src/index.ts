@@ -113,9 +113,14 @@ export {
   type CheckpointNote,
   type CheckpointOutcome,
   type CheckpointPorts,
+  type CheckpointRequestKind,
+  type CheckpointRequestTelemetry,
   type CheckpointState,
+  type CheckpointTelemetry,
   type CheckpointWorker,
   type CheckpointWorkerOptions,
+  type LogStart,
+  type LogStartOutcome,
 } from "./checkpoint-worker.ts";
 export {
   statementFacts,
