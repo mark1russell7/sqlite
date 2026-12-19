@@ -22,10 +22,12 @@ type CheckpointMode: build/checkpoint.d.ts#CheckpointMode
 type CheckpointNote: build/checkpoint-worker.d.ts#CheckpointNote
 type CheckpointOutcome: build/checkpoint-worker.d.ts#CheckpointOutcome
 type CheckpointPorts: build/checkpoint-worker.d.ts#CheckpointPorts
+type CheckpointRoundOptions: build/checkpoint-worker.d.ts#CheckpointRoundOptions
 type CheckpointState: build/checkpoint-worker.d.ts#CheckpointState
 type CheckpointWorker: build/checkpoint-worker.d.ts#CheckpointWorker
 type CheckpointWorkerOptions: build/checkpoint-worker.d.ts#CheckpointWorkerOptions
 type Checkpointed: build/checkpoint.d.ts#Checkpointed
+type CheckpointedFile: build/checkpoint-worker.d.ts#CheckpointedFile
 type ChunkOptions: build/fold-snapshot.d.ts#ChunkOptions
 type ClearOptions: build/clear.d.ts#ClearOptions
 type ColumnDefinitions: build/migrate.d.ts#ColumnDefinitions
@@ -51,6 +53,7 @@ type IntegrityOptions: build/recovery.d.ts#IntegrityOptions
 LOWEST_PRIORITY: build/background-check.d.ts#LOWEST_PRIORITY
 type LogEntry: build/event-log.d.ts#LogEntry
 type LogRecord: build/event-log.d.ts#LogRecord
+type LogStart: build/checkpoint-worker.d.ts#LogStart
 type MarkLog: build/fold-snapshot.d.ts#MarkLog
 type MigrateOptions: build/migrate.d.ts#MigrateOptions
 type Migrated: build/migrate.d.ts#Migrated
@@ -396,6 +399,7 @@ export type CheckpointOutcome = {
   readonly busy: boolean;
   readonly log: number;
   readonly checkpointed: number;
+  readonly logStart?: LogStart | undefined;
 } | {
   readonly kind: "fault";
   readonly path: string;
@@ -406,11 +410,16 @@ export type CheckpointOutcome = {
 
 ### build/checkpoint-worker.d.ts#CheckpointPorts
 export interface CheckpointPorts {
-  checkpoint(path: string): Checkpointed;
+  checkpoint(path: string, startLog?: boolean): CheckpointedFile;
   exists(path: string): boolean;
   list(folder: string): readonly string[];
   now(): number;
   note(note: CheckpointNote): void;
+}
+
+### build/checkpoint-worker.d.ts#CheckpointRoundOptions
+export interface CheckpointRoundOptions {
+  readonly startLog?: boolean | undefined;
 }
 
 ### build/checkpoint-worker.d.ts#CheckpointState
@@ -425,7 +434,7 @@ export interface CheckpointWorker {
   stop(): Promise<void>;
   pause(): Promise<void>;
   resume(): void;
-  round(): Promise<readonly CheckpointOutcome[]>;
+  round(options?: CheckpointRoundOptions): Promise<readonly CheckpointOutcome[]>;
 }
 
 ### build/checkpoint-worker.d.ts#CheckpointWorkerOptions
@@ -440,8 +449,19 @@ export interface CheckpointWorkerOptions {
   readonly onEnd?: ((error: unknown) => void) | undefined;
 }
 
+### build/checkpoint-worker.d.ts#CheckpointedFile
+export interface CheckpointedFile extends Checkpointed {
+  readonly logStart?: LogStart | undefined;
+}
+
 ### build/checkpoint-worker.d.ts#DEFAULT_AUTOCHECKPOINT_PAGES
 export declare const DEFAULT_AUTOCHECKPOINT_PAGES = 1e3;
+
+### build/checkpoint-worker.d.ts#LogStart
+export interface LogStart {
+  readonly started: boolean;
+  readonly ms: number;
+}
 
 ### build/checkpoint-worker.d.ts#SLOW_CHECKPOINT_MS
 export declare const SLOW_CHECKPOINT_MS = 5e3;
@@ -450,7 +470,7 @@ export declare const SLOW_CHECKPOINT_MS = 5e3;
 export declare const WAL_BEHIND_PAGES = 16384;
 
 ### build/checkpoint-worker.d.ts#checkpointRound
-export declare function checkpointRound(data: CheckpointData, ports: CheckpointPorts, state: CheckpointState): CheckpointOutcome[];
+export declare function checkpointRound(data: CheckpointData, ports: CheckpointPorts, state: CheckpointState, startLog?: boolean): CheckpointOutcome[];
 
 ### build/checkpoint-worker.d.ts#startCheckpointWorker
 export declare function startCheckpointWorker(options: CheckpointWorkerOptions): CheckpointWorker;

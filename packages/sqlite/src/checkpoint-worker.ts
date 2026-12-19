@@ -12,6 +12,8 @@
  *   checkpoint stops in its time.
  * - A pause stops the rounds of the timer. The function `round` does one round when the caller asks. Thus a step of the
  *   caller that must not share the disk with a copy and its sync has no checkpoint in its time.
+ * - A round on request can also start the log again. After a full copy, the next write starts the log at its first page.
+ *   SQLite syncs the new header on the thread of that write. With the start in the worker, that sync is off the main thread.
  *
  * @packageDocumentation
  */
@@ -46,11 +48,29 @@ export type CheckpointNote =
   | { readonly kind: "fault"; readonly file: string; readonly message: string };
 
 /**
+ * The start of a log in a round: a small write of the worker after a full copy of the log.
+ *
+ * The value `started` is true when the write of the worker started the log again, with the sync of its new header. It is
+ * false when a page waited for a copy, when a different connection had the write lock, or when a reader had the log. Then
+ * a later write starts the log. The time `ms` is the time of the write and its sync.
+ */
+export interface LogStart {
+  readonly started: boolean;
+  readonly ms: number;
+}
+
+/** The result of the checkpoint of one file in a round, and the start of its log when the round asked for it. */
+export interface CheckpointedFile extends Checkpointed {
+  readonly logStart?: LogStart | undefined;
+}
+
+/**
  * The outcome of the checkpoint of one file in one round. The path is the path of the file in the data of the worker, with
  * `/` between the folders. The file is the name of the file, with no folder. The time `ms` is the time of the checkpoint.
  *
  * - `copied`: the checkpoint ended. `log` is the count of pages in the log, and `checkpointed` is the count of pages
- *   that are in the database file. When a different connection stopped the copy before its end, `busy` is true.
+ *   that are in the database file. When a different connection stopped the copy before its end, `busy` is true. The
+ *   value `logStart` is there only when the request asked for the start of the log. The counts are from before that start.
  * - `fault`: the checkpoint failed with the message.
  */
 export type CheckpointOutcome =
@@ -62,11 +82,15 @@ export type CheckpointOutcome =
       readonly busy: boolean;
       readonly log: number;
       readonly checkpointed: number;
+      readonly logStart?: LogStart | undefined;
     }
   | { readonly kind: "fault"; readonly path: string; readonly file: string; readonly ms: number; readonly message: string };
 
 /** A request to the worker: a pause of the rounds of the timer, the end of the pause, or one round on request. */
-export type CheckpointRequest = { readonly kind: "pause"; readonly id: number } | { readonly kind: "resume" } | { readonly kind: "round"; readonly id: number };
+export type CheckpointRequest =
+  | { readonly kind: "pause"; readonly id: number }
+  | { readonly kind: "resume" }
+  | { readonly kind: "round"; readonly id: number; readonly startLog?: boolean | undefined };
 
 /** The reply of the worker to a request with an id: the start of the pause, or the outcomes of the round. */
 export type CheckpointReply =
@@ -86,7 +110,8 @@ export interface CheckpointData {
 
 /** The ports of one round of checkpoints: the checkpoint of one file, the file system, the clock and the notes. */
 export interface CheckpointPorts {
-  checkpoint(path: string): Checkpointed;
+  /** This function does the checkpoint of one file. With `startLog`, it also starts the log again after a full copy. */
+  checkpoint(path: string, startLog?: boolean): CheckpointedFile;
   exists(path: string): boolean;
   list(folder: string): readonly string[];
   now(): number;
@@ -102,11 +127,11 @@ export interface CheckpointState {
 /**
  * This function does one round of checkpoints. It skips a file with no WAL file, thus it makes no file that a store removed.
  * Each note comes at a change only: a file that becomes behind, a file that catches up, a new fault and a slow checkpoint.
- * The function gives the outcome of each checkpoint of the round.
+ * The function gives the outcome of each checkpoint of the round. With `startLog`, each outcome has the start of the log.
  *
  * The worker has the text of this function. Thus the function uses only its arguments.
  */
-export function checkpointRound(data: CheckpointData, ports: CheckpointPorts, state: CheckpointState): CheckpointOutcome[] {
+export function checkpointRound(data: CheckpointData, ports: CheckpointPorts, state: CheckpointState, startLog = false): CheckpointOutcome[] {
   const nameOf = (path: string): string => path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
   const files = [...data.files];
   for (const folder of data.folders) {
@@ -123,9 +148,9 @@ export function checkpointRound(data: CheckpointData, ports: CheckpointPorts, st
     if (!ports.exists(`${path}-wal`)) continue;
     const file = nameOf(path);
     const from = ports.now();
-    let result: Checkpointed;
+    let result: CheckpointedFile;
     try {
-      result = ports.checkpoint(path);
+      result = ports.checkpoint(path, startLog);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (state.faults.get(path) !== message) ports.note({ kind: "fault", file, message });
@@ -134,13 +159,14 @@ export function checkpointRound(data: CheckpointData, ports: CheckpointPorts, st
       continue;
     }
     state.faults.delete(path);
-    const ms = ports.now() - from;
+    const logStart = result.logStart;
+    const ms = ports.now() - from - (logStart?.ms ?? 0);
     if (ms >= data.slowMs) ports.note({ kind: "slow", file, ms });
     if (result.log >= data.behindPages) {
       if (!state.behind.has(path)) ports.note({ kind: "behind", file, pages: result.log, checkpointed: result.checkpointed });
       state.behind.add(path);
     } else if (state.behind.delete(path)) ports.note({ kind: "caught-up", file, pages: result.log });
-    outcomes.push({ kind: "copied", path, file, ms, busy: result.busy, log: result.log, checkpointed: result.checkpointed });
+    outcomes.push({ kind: "copied", path, file, ms, busy: result.busy, log: result.log, checkpointed: result.checkpointed, ...(logStart === undefined ? {} : { logStart }) });
   }
   return outcomes;
 }
@@ -149,21 +175,84 @@ export function checkpointRound(data: CheckpointData, ports: CheckpointPorts, st
 export type OpenConnection = new (path: string) => { exec(sql: string): void; prepare(sql: string): { get(): unknown }; close(): void };
 
 /**
+ * This function starts the log of a connection again with a write that changes nothing: it sets `user_version` to its
+ * value. Use it after a checkpoint that copied each page. SQLite then writes a new header of the log, and syncs it. The
+ * setting `NORMAL` gives that one sync, and no second sync at the commit, because the write has no data to keep.
+ *
+ * SQLite holds the write lock until the header is on the disk. Without that order, a power cut can put old pages of the log
+ * over newer pages of the database. Thus a write of a different connection waits in this time.
+ *
+ * The salt of the log, from `logSalt`, changes at each start. It shows if this write started the log. The connection
+ * does not wait for a lock: with the lock at a different connection, the result is `started: false`.
+ *
+ * The worker has the text of this function. Thus the function uses only its arguments.
+ */
+export function startLogOf(db: InstanceType<OpenConnection>, logSalt: () => number | undefined): LogStart {
+  const from = performance.now();
+  db.exec("PRAGMA synchronous = NORMAL");
+  try {
+    db.exec("BEGIN IMMEDIATE");
+  } catch (error) {
+    // The primary result code 5 is SQLITE_BUSY: a different connection has the write lock.
+    if ((Number((error as { errcode?: unknown }).errcode) & 0xff) !== 5) throw error;
+    return { started: false, ms: performance.now() - from };
+  }
+  // With the write lock, no different connection changes the salt or the version.
+  const before = logSalt();
+  const row = (db.prepare("PRAGMA user_version").get() ?? {}) as { user_version?: unknown };
+  db.exec(`PRAGMA user_version = ${String(Number(row.user_version ?? 0))}`);
+  db.exec("COMMIT");
+  return { started: logSalt() !== before, ms: performance.now() - from };
+}
+
+/**
  * This function does one passive checkpoint on a new connection, and then it closes the connection. A connection for each
  * checkpoint holds no file open between two rounds. Thus a store can remove a file between two rounds. The connection
  * does not wait for a lock, and it has a small page cache.
  *
- * The worker has the text of this function. Thus the function uses only its arguments.
+ * With `logSalt`, the function also starts the log again when the checkpoint copied each page. A log with a page that waits
+ * gets no write, because the write does not start such a log.
+ *
+ * The worker has the text of this function. Thus the function uses only its arguments and `startLogOf`.
  */
-export function passiveCheckpoint(Open: OpenConnection, path: string): Checkpointed {
+export function passiveCheckpoint(Open: OpenConnection, path: string, logSalt?: (path: string) => number | undefined): CheckpointedFile {
   const db = new Open(path);
   try {
     db.exec("PRAGMA busy_timeout = 0");
     db.exec("PRAGMA cache_size = -64");
     const row = (db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get() ?? {}) as { busy?: unknown; log?: unknown; checkpointed?: unknown };
-    return { busy: Number(row.busy ?? 0) !== 0, log: Number(row.log ?? -1), checkpointed: Number(row.checkpointed ?? -1) };
+    const result: Checkpointed = { busy: Number(row.busy ?? 0) !== 0, log: Number(row.log ?? -1), checkpointed: Number(row.checkpointed ?? -1) };
+    if (logSalt === undefined) return result;
+    const full = !result.busy && result.log >= 0 && result.log === result.checkpointed;
+    return { ...result, logStart: full ? startLogOf(db, () => logSalt(path)) : { started: false, ms: 0 } };
   } finally {
     db.close();
+  }
+}
+
+/** The file functions that `logSaltOf` uses: `openSync`, `readSync` and `closeSync` of `node:fs`. */
+export interface LogFileReads {
+  openSync(path: string, flags: "r"): number;
+  readSync(file: number, bytes: Uint8Array, offset: number, length: number, position: number): number;
+  closeSync(file: number): void;
+}
+
+/**
+ * This function gives the salt of the log of a database file: the first salt, at byte 16 of the header of the WAL file.
+ * SQLite changes it at each start of the log. An empty WAL file gives `undefined`.
+ *
+ * The checkpoint sequence number at byte 12 does not show a start, because each connection counts it alone. The first
+ * start of a new connection always writes 1.
+ *
+ * The worker has the text of this function. Thus the function uses only its arguments.
+ */
+export function logSaltOf(fs: LogFileReads, path: string): number | undefined {
+  const bytes = new Uint8Array(4);
+  const file = fs.openSync(`${path}-wal`, "r");
+  try {
+    return fs.readSync(file, bytes, 0, 4, 16) === 4 ? new DataView(bytes.buffer).getUint32(0) : undefined;
+  } finally {
+    fs.closeSync(file);
   }
 }
 
@@ -194,7 +283,7 @@ export function checkpointWorker(data: CheckpointData, ports: CheckpointWorkerPo
       paused = true;
       ports.reply({ kind: "paused", id: request.id });
     } else if (request.kind === "resume") paused = false;
-    else ports.reply({ kind: "round-end", id: request.id, outcomes: checkpointRound(data, ports, state) });
+    else ports.reply({ kind: "round-end", id: request.id, outcomes: checkpointRound(data, ports, state, request.startLog) });
   });
   ports.ready();
 }
@@ -206,7 +295,7 @@ export function checkpointWorker(data: CheckpointData, ports: CheckpointWorkerPo
  */
 export function checkpointSource(): string {
   return [
-    'import { existsSync, readdirSync } from "node:fs";',
+    'import * as fs from "node:fs";',
     'import { parentPort, workerData } from "node:worker_threads";',
     "const emitWarning = process.emitWarning;",
     "process.emitWarning = function (warning, ...rest) {",
@@ -218,11 +307,11 @@ export function checkpointSource(): string {
     "};",
     'const sqlite = await import("node:sqlite");',
     'const Open = typeof sqlite.Database === "function" ? sqlite.Database : sqlite.DatabaseSync;',
-    ...[checkpointRound, passiveCheckpoint, checkpointWorker].map((part) => part.toString()),
+    ...[checkpointRound, startLogOf, passiveCheckpoint, logSaltOf, checkpointWorker].map((part) => part.toString()),
     `${checkpointWorker.name}(workerData, {`,
-    `  checkpoint: (path) => ${passiveCheckpoint.name}(Open, path),`,
-    "  exists: (path) => existsSync(path),",
-    "  list: (folder) => readdirSync(folder),",
+    `  checkpoint: (path, startLog) => ${passiveCheckpoint.name}(Open, path, startLog ? (of) => ${logSaltOf.name}(fs, of) : undefined),`,
+    "  exists: (path) => fs.existsSync(path),",
+    "  list: (folder) => fs.readdirSync(folder),",
     "  now: () => performance.now(),",
     "  note: (note) => parentPort.postMessage(note),",
     '  ready: () => parentPort.postMessage({ kind: "ready" }),',
@@ -253,6 +342,15 @@ export interface CheckpointWorkerOptions {
   readonly onEnd?: ((error: unknown) => void) | undefined;
 }
 
+/** The options of one round on request. */
+export interface CheckpointRoundOptions {
+  /**
+   * With `true`, the worker also starts each log again when the round copied all of it. The next write of the main thread then
+   * syncs no header of the log. The default is `false`.
+   */
+  readonly startLog?: boolean | undefined;
+}
+
 /** A running worker of checkpoints. */
 export interface CheckpointWorker {
   /** This promise resolves when the worker started its timer. It rejects when the worker did not start. */
@@ -272,8 +370,11 @@ export interface CheckpointWorker {
   /**
    * This function does one round on request, also in a pause. Its promise gives the outcome of each file with a WAL file. A round
    * in progress ends first. The promise rejects when the worker ended.
+   *
+   * With `startLog`, the worker holds the write lock for the time of the sync of the new header. A write of the main thread in
+   * that time waits for the lock, and it stops the event loop. Thus keep the writes until the promise resolves.
    */
-  round(): Promise<readonly CheckpointOutcome[]>;
+  round(options?: CheckpointRoundOptions): Promise<readonly CheckpointOutcome[]>;
 }
 
 /** This function gives a whole number of 1 or more, or throws a `RangeError` with the name of the option. */
@@ -377,6 +478,6 @@ export function startCheckpointWorker(options: CheckpointWorkerOptions): Checkpo
       pausing = undefined;
       send({ kind: "resume" });
     },
-    round: () => ask((id) => ({ kind: "round", id })).then((reply) => (reply.kind === "round-end" ? reply.outcomes : [])),
+    round: ({ startLog = false } = {}) => ask((id) => ({ kind: "round", id, startLog })).then((reply) => (reply.kind === "round-end" ? reply.outcomes : [])),
   };
 }

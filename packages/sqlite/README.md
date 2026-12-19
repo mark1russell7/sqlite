@@ -321,6 +321,20 @@ const [outcome] = await worker.round();
 - `round` does one round on request, also in a pause. It gives the outcome of each file with a WAL file: `copied` with the counts of the log, or `fault` with its message.
 - After the stop or the end of the worker, `pause` and `round` reject.
 
+After a round that copied the full log, the next write starts the log again at its first page. SQLite then syncs the new header of the log on the thread of that write. On a slow disk, this sync stops the event loop. The option `startLog` moves the start and its sync to the worker:
+
+```ts
+const [outcome] = await worker.round({ startLog: true });
+if (outcome?.kind === "copied") report(outcome.logStart); // { started: true, ms: 12 }
+deleteOldRows(db); // After a start in the worker, this write syncs no header.
+```
+
+- The worker starts the log with a write that sets `user_version` to its own value. The write changes no data.
+- `logStart.started` is true when the worker started the log. `logStart.ms` is the time of that write and its sync.
+- `logStart.started` is false when a page waits for a copy, when a different connection writes, or when a reader holds the log. Then a later write starts the log.
+- SQLite holds the write lock until the new header is on the disk. A write of the main thread in that time waits for the lock, and it stops the event loop. Thus keep the writes in a queue until the promise of `round` resolves.
+- The page cache of each other connection becomes empty after the start, as after each write of a different connection.
+
 ## The clear of a database
 
 A cache that makes its tables again for a new schema uses `clearDatabase`. The function drops each view and each table, and sets `user_version` to 0:
