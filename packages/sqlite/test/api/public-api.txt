@@ -22,7 +22,10 @@ type CheckpointMode: build/checkpoint.d.ts#CheckpointMode
 type CheckpointNote: build/checkpoint-worker.d.ts#CheckpointNote
 type CheckpointOutcome: build/checkpoint-worker.d.ts#CheckpointOutcome
 type CheckpointPorts: build/checkpoint-worker.d.ts#CheckpointPorts
+type CheckpointRequestKind: build/checkpoint-worker.d.ts#CheckpointRequestKind
+type CheckpointRequestTelemetry: build/checkpoint-worker.d.ts#CheckpointRequestTelemetry
 type CheckpointState: build/checkpoint-worker.d.ts#CheckpointState
+type CheckpointTelemetry: build/checkpoint-worker.d.ts#CheckpointTelemetry
 type CheckpointWorker: build/checkpoint-worker.d.ts#CheckpointWorker
 type CheckpointWorkerOptions: build/checkpoint-worker.d.ts#CheckpointWorkerOptions
 type Checkpointed: build/checkpoint.d.ts#Checkpointed
@@ -51,6 +54,8 @@ type IntegrityOptions: build/recovery.d.ts#IntegrityOptions
 LOWEST_PRIORITY: build/background-check.d.ts#LOWEST_PRIORITY
 type LogEntry: build/event-log.d.ts#LogEntry
 type LogRecord: build/event-log.d.ts#LogRecord
+type LogStart: build/checkpoint-worker.d.ts#LogStart
+type LogStartOutcome: build/checkpoint-worker.d.ts#LogStartOutcome
 type MarkLog: build/fold-snapshot.d.ts#MarkLog
 type MigrateOptions: build/migrate.d.ts#MigrateOptions
 type Migrated: build/migrate.d.ts#Migrated
@@ -247,8 +252,11 @@ wasmConnection: build/wasm.d.ts#wasmConnection
 
 ## ./otel (build/otel.d.ts): names
 
+CHECKPOINT_REQUEST_DURATION: build/otel.d.ts#CHECKPOINT_REQUEST_DURATION
+CheckpointTelemetryOptions: build/otel.d.ts#CheckpointTelemetryOptions
 SQLITE_TRACER: build/otel.d.ts#SQLITE_TRACER
 SqliteTraceOptions: build/otel.d.ts#SqliteTraceOptions
+checkpointTelemetry: build/otel.d.ts#checkpointTelemetry
 sqliteTrace: build/otel.d.ts#sqliteTrace
 
 ## Declarations
@@ -413,10 +421,23 @@ export interface CheckpointPorts {
   note(note: CheckpointNote): void;
 }
 
+### build/checkpoint-worker.d.ts#CheckpointRequestKind
+export type CheckpointRequestKind = "round" | "start-log";
+
+### build/checkpoint-worker.d.ts#CheckpointRequestTelemetry
+export interface CheckpointRequestTelemetry {
+  end(outcomes: readonly (CheckpointOutcome | LogStartOutcome)[], error?: unknown): void;
+}
+
 ### build/checkpoint-worker.d.ts#CheckpointState
 export interface CheckpointState {
   readonly behind: Set<string>;
   readonly faults: Map<string, string>;
+}
+
+### build/checkpoint-worker.d.ts#CheckpointTelemetry
+export interface CheckpointTelemetry {
+  request(kind: CheckpointRequestKind): CheckpointRequestTelemetry;
 }
 
 ### build/checkpoint-worker.d.ts#CheckpointWorker
@@ -426,6 +447,7 @@ export interface CheckpointWorker {
   pause(): Promise<void>;
   resume(): void;
   round(): Promise<readonly CheckpointOutcome[]>;
+  startLog(): Promise<readonly LogStartOutcome[]>;
 }
 
 ### build/checkpoint-worker.d.ts#CheckpointWorkerOptions
@@ -438,10 +460,39 @@ export interface CheckpointWorkerOptions {
   readonly resourceLimits?: ResourceLimits | undefined;
   readonly onNote: (note: CheckpointNote) => void;
   readonly onEnd?: ((error: unknown) => void) | undefined;
+  readonly telemetry?: CheckpointTelemetry | undefined;
 }
 
 ### build/checkpoint-worker.d.ts#DEFAULT_AUTOCHECKPOINT_PAGES
 export declare const DEFAULT_AUTOCHECKPOINT_PAGES = 1e3;
+
+### build/checkpoint-worker.d.ts#LogStart
+export type LogStart = {
+  readonly kind: "started";
+  readonly log: number;
+} | {
+  readonly kind: "held";
+  readonly log: number;
+} | {
+  readonly kind: "busy";
+} | {
+  readonly kind: "pending";
+  readonly log: number;
+  readonly checkpointed: number;
+};
+
+### build/checkpoint-worker.d.ts#LogStartOutcome
+export type LogStartOutcome = (LogStart & {
+  readonly path: string;
+  readonly file: string;
+  readonly ms: number;
+}) | {
+  readonly kind: "fault";
+  readonly path: string;
+  readonly file: string;
+  readonly ms: number;
+  readonly message: string;
+};
 
 ### build/checkpoint-worker.d.ts#SLOW_CHECKPOINT_MS
 export declare const SLOW_CHECKPOINT_MS = 5e3;
@@ -819,6 +870,16 @@ export declare function tableColumns(db: SqlConnection, table: string): string[]
 ### build/migrate.d.ts#userVersion
 export declare function userVersion(db: SqlConnection): number;
 
+### build/otel.d.ts#CHECKPOINT_REQUEST_DURATION
+export declare const CHECKPOINT_REQUEST_DURATION = "sqlite.checkpoint.request.duration";
+
+### build/otel.d.ts#CheckpointTelemetryOptions
+export interface CheckpointTelemetryOptions {
+  readonly tracer?: Tracer | undefined;
+  readonly meterProvider?: MeterProvider | undefined;
+  readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
+}
+
 ### build/otel.d.ts#SQLITE_TRACER
 export declare const SQLITE_TRACER = "@mark1russell7/sqlite";
 
@@ -828,6 +889,9 @@ export interface SqliteTraceOptions {
   readonly namespace?: string | undefined;
   readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
 }
+
+### build/otel.d.ts#checkpointTelemetry
+export declare function checkpointTelemetry(options?: CheckpointTelemetryOptions): CheckpointTelemetry;
 
 ### build/otel.d.ts#sqliteTrace
 export declare function sqliteTrace(options?: SqliteTraceOptions): SqlTrace;

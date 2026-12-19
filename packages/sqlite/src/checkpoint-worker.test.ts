@@ -110,6 +110,7 @@ describe("the pause and the round on request of the body of the worker", () => {
           receive = to;
         },
         reply: (reply) => replies.push(reply),
+        startLog: () => ({ kind: "busy" }),
       });
       vi.advanceTimersByTime(DATA.everyMs);
       expect(round.done).toEqual(["/data/main.sqlite"]);
