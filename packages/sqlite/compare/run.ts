@@ -16,6 +16,9 @@
  * paired rounds of `@mark1russell7/rigor-bench`. The times depend on the runner, so the comparison operates only in CI.
  * The driver writes one record for each rung and arm to `<records>/compare-<arm>-<n>.json`, and a table to the summary
  * of the job.
+ *
+ * The ruleset of `main` asks for the check `Compare OK`, so a pull request that breaks the bench does not merge. No
+ * measured time fails the check. An error that stops the driver fails it, and a step that does not end fails it.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
