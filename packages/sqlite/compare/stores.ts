@@ -192,7 +192,7 @@ function gitWriter(place: Place): Writer {
   const commitOn = (parent: string, parentTree: string, path: string, message: string): string => {
     must(["read-tree", parentTree], index);
     must(["--literal-pathspecs", "add", "--", path], index);
-    const tree = must(["write-treee"], index).trim();
+    const tree = must(["write-tree"], index).trim();
     return must(["commit-tree", tree, "-p", parent, "-F", "-"], undefined, message).trim();
   };
   return {
