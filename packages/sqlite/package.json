@@ -117,7 +117,7 @@
     "@opentelemetry/semantic-conventions": "^1.40.0",
     "@sqlite.org/sqlite-wasm": "3.54.1-build1",
     "@types/node": "^26.6.5",
-    "@types/node-22": "npm:@types/node@22.20.7",
+    "@types/node-22": "npm:@types/node@22.20.8",
     "@types/sql.js": "^1.4.11",
     "@vitest/coverage-v8": "^5.0.3",
     "esbuild": "^0.28.2",
