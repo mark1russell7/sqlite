@@ -193,13 +193,13 @@ importers:
         version: 3.1.0
       '@mark1russell7/api-report':
         specifier: ^0.5.5
-        version: 0.5.38
+        version: 0.5.39
       '@mark1russell7/boundaries':
         specifier: ^0.4.0
         version: 0.4.0(@swc/core@1.16.30)(dependency-cruiser@18.9.1)
       '@mark1russell7/conventions':
-        specifier: ^0.68.0
-        version: 0.68.8
+        specifier: ^0.69.0
+        version: 0.69.0
       '@mark1russell7/cue':
         specifier: ^2.0.0
         version: 2.1.5
@@ -208,7 +208,7 @@ importers:
         version: 0.12.0
       '@mark1russell7/template-cli':
         specifier: ^0.1.7
-        version: 0.1.16
+        version: 0.1.17
       '@swc/core':
         specifier: ^1.15.0
         version: 1.16.30
@@ -235,7 +235,7 @@ importers:
         version: 2.1.5
       '@mark1russell7/site-pages':
         specifier: ^0.9.2
-        version: 0.9.7
+        version: 0.9.8
       '@mark1russell7/sqlite':
         specifier: workspace:*
         version: link:../sqlite
@@ -653,8 +653,8 @@ packages:
     resolution: {integrity: sha512-6QEf6yqFbETdwGITKq57aYoPfX/3K8XFNwsAlx0C1M7o8cb79sv1M3w+tWuWvIcSbNqrLF7OD7YpZMVVz335hQ==}
     engines: {node: '>=20.0.0'}
 
-  '@mark1russell7/api-report@0.5.38':
-    resolution: {integrity: sha512-P0jI1C/BgBMWl56fVLRKUuhW8J0/zbC31puYfys8wzd+LuxAxylJWFGORxmTpUFm32qYqQrjUmB50ICX2jMcSw==}
+  '@mark1russell7/api-report@0.5.39':
+    resolution: {integrity: sha512-qB/vC61vqAS2vWKx3M5ScS4MfYDPC8ZDaX/folwlwzLmGJgPLhMXmjsqPIFRbgS3GjrkqDypkLsHYaBbqI1cpQ==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -674,8 +674,8 @@ packages:
     resolution: {integrity: sha512-gUZF7TJ4cQRvh4V3jQNSIzRNzMpGcI8u9MdfGbrR7rE7pkiOB+xbM45b3EWwK0YXu2FQpDEHUx/JjIQIMDOIXg==}
     engines: {node: '>=22'}
 
-  '@mark1russell7/conventions@0.68.8':
-    resolution: {integrity: sha512-ZBasZbFYvrhnkgLM7C8Hb2FWAJqAxxHkbKo7pn77LPFpV1pKJ0URZ7Nzh7o2CYAvSfFxRgnrjBljxAY3m3uOnw==}
+  '@mark1russell7/conventions@0.69.0':
+    resolution: {integrity: sha512-TvyqHvf7SyqfXB2HFYfMCTmRzwN9hIdgFplItrtz52t6rrTz13Tog928lC/rIhIVqW6rd4aluLGEwauGTowa0Q==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -891,8 +891,8 @@ packages:
       vitest:
         optional: true
 
-  '@mark1russell7/site-pages@0.9.7':
-    resolution: {integrity: sha512-ZERnFaBdX/UFMDLXMxhuXlrJ0mXBNArbKw/YuONi0vmFhpcJgMKgNFoiScdelaZI9ytv5FCn9XtB53JqfH03Rg==}
+  '@mark1russell7/site-pages@0.9.8':
+    resolution: {integrity: sha512-5jIjLN1e1h7Ar5PrQZEFC0SGiTPoJqi96EtxLtjdcI2UuSFAjmUua8SPOz8THOns8yTQur5oKvgX/H/Q+r4QKQ==}
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
@@ -909,8 +909,8 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  '@mark1russell7/template-cli@0.1.16':
-    resolution: {integrity: sha512-kb2xlT7NsnXQFHxumrcjdOQ9h2DF1B3EsgaTRj+Jhu065mUj2i6HbzvSY8wTjes6LdEY225PtOX47dZz970d2w==}
+  '@mark1russell7/template-cli@0.1.17':
+    resolution: {integrity: sha512-x+JnPAEbf9Bo1mvSuduVQuICTq9DcdRd5MmOY/vDjqqhzz8fEEBhHa15Jza9SjfmC5mTDlMcPb7WaV/kKQ4UiA==}
     engines: {node: '>=22.12'}
     hasBin: true
 
@@ -922,8 +922,8 @@ packages:
     resolution: {integrity: sha512-QGryxFTutzBexpnOS/rZFs0fDpTH3XB+Vv+DbN6p87ftvnfNU4NZ/SPY0FXKUYRnoXtvq1mxgYiaCZ7faQaJgA==}
     engines: {node: '>=22.12'}
 
-  '@mark1russell7/text@0.0.38':
-    resolution: {integrity: sha512-1iXFIYdYebBE5x9YcmEIbCLzX39hfA8awqiR9LaMFYJEN2qWd4Nyy0+x+Q7KYAvKHR15wqCgpWHl54kjMymKAg==}
+  '@mark1russell7/text@0.0.39':
+    resolution: {integrity: sha512-M/z7uBlAtOVNuBym/FLT6CUfun+09qH/c1pOBV/PZIBEYPvhhqG/ivCGzYK2qKDXdWILp6zsslJPVmsCCZ6mXg==}
     engines: {node: '>=22.12'}
 
   '@mongodb-js/saslprep@1.6.5':
@@ -2991,9 +2991,9 @@ snapshots:
       tinyglobby: 0.2.17
       yaml: 2.9.1
 
-  '@mark1russell7/api-report@0.5.38':
+  '@mark1russell7/api-report@0.5.39':
     dependencies:
-      '@mark1russell7/conventions': 0.68.8
+      '@mark1russell7/conventions': 0.69.0
 
   '@mark1russell7/boundaries@0.4.0(@swc/core@1.16.30)(dependency-cruiser@18.9.1)':
     optionalDependencies:
@@ -3002,10 +3002,10 @@ snapshots:
 
   '@mark1russell7/code-shape@0.0.2': {}
 
-  '@mark1russell7/conventions@0.68.8':
+  '@mark1russell7/conventions@0.69.0':
     dependencies:
       '@mark1russell7/code-shape': 0.0.2
-      '@mark1russell7/text': 0.0.38
+      '@mark1russell7/text': 0.0.39
       acorn: 8.19.0
       yaml: 2.9.1
 
@@ -3121,19 +3121,19 @@ snapshots:
       fast-check: 4.11.0
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
-  '@mark1russell7/site-pages@0.9.7':
+  '@mark1russell7/site-pages@0.9.8':
     dependencies:
       '@mark1russell7/files': 0.0.13
       '@mark1russell7/optional': 1.6.0
       '@mark1russell7/rigor-statistics': 0.2.37
-      '@mark1russell7/text': 0.0.38
+      '@mark1russell7/text': 0.0.39
 
   '@mark1russell7/ste-lint@0.12.0':
     dependencies:
       '@mark1russell7/files': 0.0.13
       typescript: 6.0.3
 
-  '@mark1russell7/template-cli@0.1.16':
+  '@mark1russell7/template-cli@0.1.17':
     dependencies:
       '@clack/prompts': 1.9.0
 
@@ -3141,7 +3141,7 @@ snapshots:
 
   '@mark1russell7/text@0.0.30': {}
 
-  '@mark1russell7/text@0.0.38': {}
+  '@mark1russell7/text@0.0.39': {}
 
   '@mongodb-js/saslprep@1.6.5':
     dependencies:
