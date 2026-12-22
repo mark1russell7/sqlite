@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Checkpointed } from "./checkpoint.ts";
 import { setAutocheckpoint } from "./checkpoint.ts";
@@ -211,6 +212,30 @@ describe("the worker of checkpoints", () => {
     }
     await expect(worker.round()).rejects.toThrow("ended");
     await expect(worker.pause()).rejects.toThrow("ended");
+  });
+
+  it("refuses a pause after the stop or the end of the worker, also when an earlier pause is open", async () => {
+    const stopped = startCheckpointWorker({ files: [], onNote: () => undefined });
+    await stopped.pause();
+    const stop = stopped.stop();
+    // The thread did not end yet, but the caller stopped it.
+    await expect(stopped.pause()).rejects.toThrow("ended");
+    await stop;
+    await expect(stopped.pause()).rejects.toThrow("ended");
+
+    // The end of the thread with no call of `stop`, as after a crash.
+    const unref = vi.spyOn(Worker.prototype, "unref");
+    let end: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const crashed = startCheckpointWorker({ files: [], onNote: () => undefined, onEnd: () => end() });
+    const thread = unref.mock.contexts[0] as Worker;
+    unref.mockRestore();
+    await crashed.pause();
+    await thread.terminate();
+    await ended;
+    await expect(crashed.pause()).rejects.toThrow("ended");
   });
 });
 
