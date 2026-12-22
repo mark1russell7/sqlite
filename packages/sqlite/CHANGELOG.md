@@ -1,5 +1,11 @@
 # Changelog of @mark1russell7/sqlite
 
+## 0.10.3
+
+### Patch Changes
+
+- 80dc396: The new entry `/tables` has the schema of tables as data: the kind of each field, the key, the unique fields and the references. `tableProblems` checks the rows of JSON files, `tableText` gives their canonical text, and `tableSql` gives `STRICT` tables with the same rules.
+
 ## 0.10.2
 
 ### Patch Changes
