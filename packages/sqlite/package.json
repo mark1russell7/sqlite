@@ -99,6 +99,7 @@
     "@mark1russell7/cue": "^2.0.0",
     "@mark1russell7/harness": "^0.16.5",
     "@mark1russell7/otel-ts": "^0.16.9",
+    "@mark1russell7/package-id": "^0.1.4",
     "@mark1russell7/rigor-bench": "^0.2.52",
     "@mark1russell7/rigor-chaos": "^0.3.3",
     "@mark1russell7/rigor-generators": "^0.2.0",

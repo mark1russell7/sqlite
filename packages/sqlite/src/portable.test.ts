@@ -69,6 +69,9 @@ function narrow(db: DatabaseSync): SqlConnection {
   });
 }
 
+/** The packages whose code the build copies into the published files. Refer to `deps` in `tsdown.config.ts`. */
+const INLINED = ["@mark1russell7/package-id"];
+
 interface Note extends LogRecord {
   readonly text: string;
 }
@@ -76,11 +79,19 @@ interface Note extends LogRecord {
 const parse = (value: unknown): Note => value as Note;
 
 describe("the portable entry", () => {
-  it("imports no module out of the package at run time", () => {
+  it("imports no module out of the package at run time, other than the code that the build copies", () => {
     expect(closure("portable.ts")).toEqual({
       modules: ["checkpoint.ts", "clear.ts", "event-log.ts", "fold-snapshot.ts", "migrate.ts", "portable.ts", "probe.ts", "projection.ts", "schema.ts", "sqljs.ts", "trace.ts", "transaction.ts", "wasm.ts"],
-      external: [],
+      external: INLINED,
     });
+  });
+
+  it("needs no dependency at run time, because the build copies each inlined package", () => {
+    const manifest = JSON.parse(readFileSync(join(SOURCE, "..", "package.json"), "utf8")) as { dependencies?: unknown; devDependencies: Record<string, string> };
+    // tsdown copies a development dependency into the build, and it leaves the import of a dependency.
+    expect(manifest.dependencies).toBeUndefined();
+    expect(Object.keys(manifest.devDependencies)).toEqual(expect.arrayContaining(INLINED));
+    expect(readFileSync(join(SOURCE, "..", "tsdown.config.ts"), "utf8")).toContain(`onlyBundle: ${JSON.stringify(INLINED)}`);
   });
 
   it("names no module out of the package in its types, so a browser project needs no @types/node", () => {
@@ -101,7 +112,7 @@ describe("the portable entry", () => {
         "transaction.ts",
         "wasm.ts",
       ],
-      external: [],
+      external: INLINED,
     });
     expect(closure("index.ts", allImports).external).toEqual(expect.arrayContaining(["node:sqlite"]));
   });

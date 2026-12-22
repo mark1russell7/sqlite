@@ -3,6 +3,7 @@
  *
  * @packageDocumentation
  */
+import { compareIntdot } from "@mark1russell7/package-id";
 import type { SqlConnection } from "./connection.ts";
 import { isInTransaction } from "./probe.ts";
 
@@ -66,24 +67,16 @@ export type CheckpointDatabase = Pick<SqlConnection, "prepare" | "isTransaction"
 /** The part of a connection that `hasNoopCheckpoint` uses. */
 export type VersionDatabase = Pick<SqlConnection, "prepare">;
 
-/** This function gives the parts of a version text as numbers, for example `[3, 51, 0]` for `3.51.0`. */
-const versionParts = (text: string): readonly number[] => text.split(".").map((part) => Number.parseInt(part, 10) || 0);
-
 /**
  * This function tells if the SQLite of a connection has the checkpoint mode `NOOP`. Only a connection with it reads
- * the counts of the log with no copy of pages.
+ * the counts of the log with no copy of pages. A version text that is not whole numbers and dots gives `false`.
  *
  * @param db - The connection.
  */
 export function hasNoopCheckpoint(db: VersionDatabase): boolean {
   const row = db.prepare("SELECT sqlite_version() AS version").get() as { version?: unknown } | undefined;
-  const have = versionParts(String(row?.version ?? "0"));
-  const need = versionParts(NOOP_CHECKPOINT_SQLITE);
-  for (let index = 0; index < need.length; index += 1) {
-    const difference = (have[index] ?? 0) - (need[index] ?? 0);
-    if (difference !== 0) return difference > 0;
-  }
-  return true;
+  const order = compareIntdot(String(row?.version ?? "0"), NOOP_CHECKPOINT_SQLITE);
+  return order !== undefined && order >= 0;
 }
 
 /**
