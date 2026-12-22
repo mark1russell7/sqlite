@@ -1,0 +1,138 @@
+# The timed gates of a pull request. Each one has its own workflow file, which a person can also start. This workflow finds
+# the gates that a pull request needs, and it calls them.
+#
+# A draft starts no timed gate, so it takes no runner here. The gates start when the pull request is ready for review, and
+# on each later push.
+#
+# The job changes starts a gate when the pull request changes an input of the gate. packages/sqlite/bench/gate-plan.ts
+# reads the inputs from the imports of the programs of the gate, so this file has no list of paths. A path that the plan
+# does not know starts each gate. A gate that does not start takes no runner, and its check is skipped.
+#
+# The ruleset of main requires "Scale OK" and "Compare OK". "Scale OK" also judges the crash suite, the power-cut test and
+# the trace-cost gate, and it waits for each gate. Thus no pull request merges with a failed gate, or before its gates end.
+name: Gates
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  # A newer head of a pull request cancels the run of the older head, with each gate that it called.
+  group: gates-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      gates: ${{ steps.plan.outputs.gates }}
+    steps:
+      # HEAD is the merge commit of the pull request, and its first parent is the base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      # The plan needs no installed package. Only a change of the lock file needs its reader. With no reader, each gate
+      # that has a package starts.
+      - name: Get the reader of the lock file
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- pnpm-lock.yaml; then exit 0; fi
+          npm install --prefix "$RUNNER_TEMP/lock" --no-save --no-audit --no-fund --ignore-scripts @mark1russell7/package-id@0.1.4 || echo "::warning::The job could not install the reader of the lock file."
+          echo "LOCK_READER=$RUNNER_TEMP/lock/node_modules/@mark1russell7/package-id/build/lockfile.js" >> "$GITHUB_ENV"
+      - name: Find the gates with a changed input
+        id: plan
+        run: node packages/sqlite/bench/gate-plan.ts
+
+  # One workflow has the crash suite and the power-cut test. Each one starts for its own inputs.
+  crash:
+    needs: changes
+    if: contains(needs.changes.outputs.gates, 'crash') || contains(needs.changes.outputs.gates, 'power')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/crash.yml
+    with:
+      suite: ${{ contains(needs.changes.outputs.gates, 'crash') }}
+      power: ${{ contains(needs.changes.outputs.gates, 'power') }}
+
+  trace:
+    needs: changes
+    if: contains(needs.changes.outputs.gates, 'trace')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/trace-cost.yml
+
+  scale:
+    needs: changes
+    if: contains(needs.changes.outputs.gates, 'scale')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/scale.yml
+
+  compare:
+    needs: changes
+    if: contains(needs.changes.outputs.gates, 'compare')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/compare.yml
+
+  # The two required checks. On a draft they have another name, so a draft has no check that a merge can take for a pass of
+  # the gates. GitHub gives a job its name from an expression only when the job runs, so these jobs also run when no gate
+  # starts.
+  scale-ok:
+    name: ${{ github.event.pull_request.draft && 'The gates wait for ready' || 'Scale OK' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
+    needs: [changes, crash, trace, scale, compare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: mark1russell7/template/.github/actions/gate-summary@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
+        if: ${{ !cancelled() }}
+        with:
+          gate: speed
+          needs: >-
+            {"changes": {"result": "${{ needs.changes.result }}", "outputs":
+            {"match": "${{ contains(needs.changes.outputs.gates, 'scale') }}"}},
+            "scale": ${{ toJSON(needs.scale) }}}
+      - uses: mark1russell7/template/.github/actions/gate-summary@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
+        if: ${{ !cancelled() }}
+        with:
+          gate: speed
+          needs: >-
+            {"changes": {"result": "${{ needs.changes.result }}", "outputs":
+            {"match": "${{ contains(needs.changes.outputs.gates, 'trace') }}"}},
+            "trace": ${{ toJSON(needs.trace) }}}
+      - uses: mark1russell7/template/.github/actions/gate-summary@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
+        if: ${{ !cancelled() }}
+        with:
+          needs: >-
+            {"changes": {"result": "${{ needs.changes.result }}", "outputs":
+            {"match": "${{ contains(needs.changes.outputs.gates, 'crash') || contains(needs.changes.outputs.gates, 'power') }}"}},
+            "crash": ${{ toJSON(needs.crash) }}}
+
+  compare-ok:
+    name: ${{ github.event.pull_request.draft && 'The comparison waits for ready' || 'Compare OK' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
+    needs: [changes, compare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: mark1russell7/template/.github/actions/gate-summary@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
+        if: ${{ !cancelled() }}
+        with:
+          needs: >-
+            {"changes": {"result": "${{ needs.changes.result }}", "outputs":
+            {"match": "${{ contains(needs.changes.outputs.gates, 'compare') }}"}},
+            "compare": ${{ toJSON(needs.compare) }}}

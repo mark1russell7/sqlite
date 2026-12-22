@@ -3,18 +3,27 @@
 # the file again and examines it. Then a rerun with no stop completes the work, and the suite examines the file again.
 # The suite starts many processes, and its stops at a time depend on the load. Thus it runs only in CI.
 #
-# ci.yml calls this workflow, so the check CI OK of the ruleset needs it. The job changes examines the changed files of a
-# pull request. The suite runs only when the code of the home, the suite, the lock file or this file changed. A push or a
-# release does not repeat it: the pull request of the change ran it. The schedule runs it on main each week, because a
-# new Node.js can bring a new SQLite. Each run uploads the record of each stop as an artifact.
+# gates.yml calls this workflow on a pull request that is ready, and the check Scale OK of the ruleset needs its result. A
+# push or a release does not repeat it: the pull request of the change ran it. The schedule runs it on main each week,
+# because a new Node.js can bring a new SQLite. Each run uploads the record of each stop as an artifact.
 #
 # The job power is the power-cut test (packages/sqlite/power, roadmap SQ-26). The disk tier of @mark1russell7/harness
-# starts a writer on LazyFS, and loses each write after the last fsync. The job runs when the code of the home, the
-# power test, the lock file or this file changed.
+# starts a writer on LazyFS, and loses each write after the last fsync.
 name: Crash
 
 on:
+  # gates.yml calls this workflow on a pull request that changes an input of its programs
+  # (packages/sqlite/bench/gate-plan.ts).
   workflow_call:
+    inputs:
+      suite:
+        description: With true, the crash suite runs
+        type: boolean
+        default: false
+      power:
+        description: With true, the power-cut test runs
+        type: boolean
+        default: false
   # A person starts a run on a branch: gh workflow run crash.yml --ref <branch>
   workflow_dispatch:
   schedule:
@@ -32,61 +41,9 @@ defaults:
     shell: bash
 
 jobs:
-  # release.yml calls ci.yml with only "contents: read". Thus this job reads the changed files with git, not with the
-  # API of pull requests: a nested job with more permissions stops the release run.
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      run: ${{ steps.paths.outputs.run }}
-      power: ${{ steps.paths.outputs.power }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Examine the changed files
-        id: paths
-        env:
-          EVENT: ${{ github.event_name }}
-          WORKFLOW: ${{ github.workflow }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          # A manual run of this file and the weekly run always run the suite
-          if [ "$EVENT" = schedule ] || { [ "$EVENT" = workflow_dispatch ] && [ "$WORKFLOW" = "Crash" ]; }; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "power=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$EVENT" != pull_request ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "power=false" >> "$GITHUB_OUTPUT"
-            echo "A push or a release does not repeat the crash suite and the power test. The pull request of the change ran them." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "power=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files="$(git diff --name-only "$BASE" "$GITHUB_SHA")"
-          if echo "$files" | grep -qxE 'packages/sqlite/(src|crash)/.*|packages/sqlite/package\.json|packages/sqlite/vitest\.crash\.config\.ts|pnpm-lock\.yaml|\.github/workflows/crash\.yml'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No code of the home, file of the suite, lock file or crash workflow changed, so the suite did not run." >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if echo "$files" | grep -qxE 'packages/sqlite/(src|power)/.*|packages/sqlite/package\.json|packages/sqlite/vitest\.power\.config\.ts|pnpm-lock\.yaml|\.github/workflows/crash\.yml'; then
-            echo "power=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "power=false" >> "$GITHUB_OUTPUT"
-            echo "No code of the home, file of the power test, lock file or crash workflow changed, so the power test did not run." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
   crash:
     name: Crash suite (node ${{ matrix.node }})
-    needs: changes
-    if: ${{ needs.changes.outputs.run == 'true' }}
+    if: ${{ github.event_name != 'pull_request' || inputs.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -132,8 +89,7 @@ jobs:
 
   power:
     name: Power cut (LazyFS)
-    needs: changes
-    if: ${{ needs.changes.outputs.power == 'true' }}
+    if: ${{ github.event_name != 'pull_request' || inputs.power }}
     # Each case starts a privileged container with LazyFS, a FUSE file system. The AppArmor profile of Docker refuses a
     # FUSE mount in a container that is not privileged.
     runs-on: ubuntu-24.04

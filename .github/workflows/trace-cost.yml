@@ -11,12 +11,13 @@
 # The same jobs measure a statement with an SDK, step by step: the call, the check, the span, its attributes and the part
 # of this package. The verdict holds the whole span and the part of this package to TRACE_SDK_LIMITS.
 #
-# ci.yml calls this workflow, so the check CI OK of the ruleset needs it. The job changes examines the changed files of a
-# pull request. The gate runs only when the read path, the bench, the lock file or this file changed. A push or a
-# release does not repeat it. The schedule runs it on main each week, because a new Node.js can change the cost.
+# gates.yml calls this workflow on a pull request that is ready, and the check Scale OK of the ruleset needs its result. A
+# push or a release does not repeat it. The schedule runs it on main each week, because a new Node.js can change the cost.
 name: Trace cost
 
 on:
+  # gates.yml calls this workflow on a pull request that changes an input of its programs
+  # (packages/sqlite/bench/gate-plan.ts).
   workflow_call:
   # A person starts a run on a branch: gh workflow run trace-cost.yml --ref <branch> -f flip=true
   workflow_dispatch:
@@ -43,51 +44,8 @@ defaults:
     shell: bash
 
 jobs:
-  # release.yml calls ci.yml with only "contents: read". Thus this job reads the changed files with git, not with the
-  # API of pull requests.
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      match: ${{ steps.paths.outputs.match }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Examine the changed files
-        id: paths
-        env:
-          EVENT: ${{ github.event_name }}
-          WORKFLOW: ${{ github.workflow }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          # A manual run of this file and the weekly run always run the gate
-          if [ "$EVENT" = schedule ] || { [ "$EVENT" = workflow_dispatch ] && [ "$WORKFLOW" = "Trace cost" ]; }; then
-            echo "match=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$EVENT" != pull_request ]; then
-            echo "match=false" >> "$GITHUB_OUTPUT"
-            echo "A push or a release does not repeat the trace-cost gate. The pull request of the change ran it." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "match=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files="$(git diff --name-only "$BASE" "$GITHUB_SHA")"
-          if echo "$files" | grep -qxE 'packages/sqlite/src/(trace|otel|database|node-sqlite|faults)\.ts|packages/sqlite/bench/trace-cost.*|packages/sqlite/package\.json|pnpm-lock\.yaml|\.github/workflows/trace-cost\.yml'; then
-            echo "match=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "match=false" >> "$GITHUB_OUTPUT"
-            echo "No file of the read path, the bench, the lock file or the workflow changed, so the trace-cost gate did not run." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
   measure:
     name: Trace cost (job ${{ matrix.job }})
-    needs: changes
-    if: ${{ needs.changes.outputs.match == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -126,8 +84,8 @@ jobs:
           retention-days: 90
 
   verdict:
-    needs: [changes, measure]
-    if: ${{ !cancelled() && needs.changes.outputs.match == 'true' }}
+    needs: measure
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -161,11 +119,11 @@ jobs:
         run: node packages/sqlite/bench/trace-cost.ts verdict "$RUNNER_TEMP/trace-cost"
 
   # The summary of the gate. The marker gate: speed tells the tools that read the gates of a repository that this check is a
-  # speed gate. ci.yml calls this workflow, so CI OK holds it.
+  # speed gate. On a pull request, the job "Scale OK" of gates.yml gives the result.
   trace-cost-ok:
     name: Trace cost OK
-    if: ${{ !cancelled() }}
-    needs: [changes, measure, verdict]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    needs: [measure, verdict]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
