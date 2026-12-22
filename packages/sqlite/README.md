@@ -467,8 +467,8 @@ const redaction = log.redact("e42", { reason: "request 17" });
 - Do not put the removed data in the reason: the stub keeps the reason.
 - A fold of the log does not see a removed or a redacted event. Thus write a snapshot first, and prune only events before its mark.
 - The log keeps the records in the tables `<table>_prunes` and `<table>_low_water` of its file.
-- A salvage does not copy a redacted event, a prune record or a low-water time.
-- With `sqliteTrace`, each prune and each redaction gets a span and a log record. Refer to [The spans of a connection](#the-spans-of-a-connection).
+- A salvage keeps the low-water times, the prune records and the stub of each redacted event. Refer to [The recovery of a broken file](#the-recovery-of-a-broken-file).
+- With `sqliteTrace`, each prune and each redaction gets a span and a log record. The restore of a salvage gets one too. Refer to [The spans of a connection](#the-spans-of-a-connection).
 
 ### The snapshot of a fold
 
@@ -562,7 +562,8 @@ transaction(db, () => db.prepare("INSERT INTO events (body) VALUES (?)").run(bod
 - The span of `iterate` ends at the last row, at an error or at `return`.
 - `traceConnection` gives a trace to a connection that you opened in a different way, for example an adapter of the entry `/portable`.
 - Each prune and each redaction of a log gets an INTERNAL span, for example `prune events`. Its transaction is a child of that span.
-- The attribute `db.operation.name` is `prune` or `redact`. The facts of the result are attributes, for example `sqlite.prune.count` and `sqlite.log.head`.
+- A salvage gives one span `restore events` for the prune records and the low-water times that the new log gets.
+- The attribute `db.operation.name` is `prune`, `redact` or `restore`. The facts of the result are attributes, for example `sqlite.prune.count` and `sqlite.log.head`.
 - Each prune and each redaction also emits a log record through `@mark1russell7/otel-ts/log`. The log record is in the context of the span, so it has the trace id.
 - No span and no log record holds an event body or the reason of a redaction.
 - The option `loggerProvider` sets the provider of the log records. The default is the global provider of the API.
@@ -577,7 +578,7 @@ A power cut, a bad disk or a copy of an open file can break a file. These functi
 | `checkIntegrityInBackground(path, { quick, limit, signal })` | It does the same check in a worker thread, on its own read-only connection. The event loop of the caller continues. |
 | `quarantine(path)` | It moves the file and its WAL, SHM and journal files into a new folder `<name>.broken-<time>`. |
 | `openOrQuarantine(path, open)` | It opens the file. When the file is broken, it moves the file into quarantine and opens an empty file. |
-| `salvageEventLog(source, log, { parse })` | It reads the readable events of a broken log, and appends them to a new log. |
+| `salvageEventLog(source, log, { parse })` | It reads the readable events of a broken log, and appends them to a new log. The new log also gets the prunes and the redactions. |
 | `snapshot(db, path)` | It writes a consistent copy of an open database with `VACUUM INTO`, and then replaces the file at the path. |
 | `openCheckedEventLog(path, parse)` | It opens a log after a check of its file. It recovers a broken file in steps that a crash does not break. |
 | `listRecoveries(path)` | It gives each recovery of `openCheckedEventLog` from the records in the quarantine folders. |
@@ -608,6 +609,9 @@ if (quarantined?.database !== undefined) {
 - `openOrQuarantine` starts the quarantine only for the kinds `corrupt` and `not-a-database`. An `IntegrityError` has the kind `corrupt`.
 - `open` must close its connection when it throws. Each other error goes to the caller.
 - `salvageEventLog` opens the broken file read-only. After a broken page, it reads each later position alone, and counts the lost positions.
+- The new log gets the stub of each redacted event, the prune records and the low-water times. Thus a late copy of a removed event gives `pruned`, and a late copy of a redacted event gives `redacted`.
+- The new log gives new positions to the events. A prune record keeps the positions of the broken log.
+- When the low-water times are not readable, the complete prunes of the records give theirs. `problems` tells it.
 - `snapshot` does not stop the writers. Use it for a backup or for a copy to a different computer.
 
 ### The checked open of a log

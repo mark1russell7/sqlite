@@ -197,6 +197,39 @@ export interface EventLog<E extends LogRecord> {
   recover(): void;
 }
 
+/** The low-water time of one type, or of each type when `type` is `undefined`. */
+export interface LowWater {
+  readonly type: string | undefined;
+  readonly at: string;
+}
+
+/** The facts of the prunes and the redactions of a different log that a restore writes into a log. */
+export interface Erasures {
+  readonly prunes: readonly PruneRecord[];
+  readonly lowWaters: readonly LowWater[];
+  /** This value is the count of stubs that the restore wrote before with `redacted`. It is a fact of the span. */
+  readonly redacted: number;
+}
+
+/** The writes of a salvage that `append` cannot do. Each function does one transaction, and a second call with the same values changes nothing. */
+export interface LogRestore {
+  /** This function writes a stub for each redaction, after the last event. An event of the log with the id of a stub becomes redacted. */
+  redacted(redactions: readonly Redaction[]): void;
+  /**
+   * This function writes the prune records, and raises the low-water times. It gives the count of records that the log did
+   * not have. A record keeps the positions of the different log.
+   */
+  erasures(erasures: Erasures): number;
+}
+
+/** The key of the restore of a log. The entries of the package do not export it: only the salvage uses it. */
+export const RESTORE: unique symbol = Symbol("the restore of a log");
+
+/** A log with its restore. A copy of a log with a spread keeps the restore. */
+export interface RestorableLog {
+  readonly [RESTORE]: LogRestore;
+}
+
 /** The error of a call to a broken log. `stuck` is true when the rollback of the failed write did not end. */
 export class BrokenLogError extends Error {
   override readonly name = "BrokenLogError";
@@ -309,7 +342,7 @@ interface Stub {
 }
 
 /** A row of a log with its position, its fields and its body. */
-interface FullRow {
+export interface FullRow {
   readonly seq: number;
   readonly id: string;
   readonly at: string;
@@ -319,7 +352,7 @@ interface FullRow {
 }
 
 /** This function gives the redaction of a row of a redacted event, with the time of the redaction from its column. */
-function redactionOf(row: FullRow, redactedAt: string): Redaction {
+export function redactionOf(row: FullRow, redactedAt: string): Redaction {
   let reason = "";
   try {
     const stub = JSON.parse(row.body) as Partial<Stub>;
@@ -331,7 +364,7 @@ function redactionOf(row: FullRow, redactedAt: string): Redaction {
 }
 
 /** A row of the table of prune records. */
-interface PruneRow {
+export interface PruneRow {
   readonly n: number;
   readonly at: string;
   readonly types: string | null;
@@ -344,7 +377,7 @@ interface PruneRow {
 }
 
 /** This function gives the record of a row of the table of prune records. */
-function pruneRecordOf(row: PruneRow): PruneRecord {
+export function pruneRecordOf(row: PruneRow): PruneRecord {
   return {
     n: row.n,
     at: row.at,
@@ -392,7 +425,7 @@ export function eventLog<E extends LogRecord>(db: SqlConnection, options: EventL
 }
 
 /** This function makes the log object on a table with a current schema. `openEventLog` uses it too. */
-export function attach<E extends LogRecord>(db: SqlConnection, table: string, parse: (value: unknown) => E, equal: Equal<E> | undefined, nested: Nested): EventLog<E> {
+export function attach<E extends LogRecord>(db: SqlConnection, table: string, parse: (value: unknown) => E, equal: Equal<E> | undefined, nested: Nested): EventLog<E> & RestorableLog {
   const insert = db.prepare(`INSERT INTO ${table} (id, at, type, body) VALUES (?, ?, ?, ?)`);
   const byId = db.prepare(`SELECT seq, id, at, type, body, redacted FROM ${table} WHERE id = ?`);
   const readPage = db.prepare(`SELECT seq, body FROM ${table} WHERE seq > ? AND (? IS NULL OR type IN (SELECT value FROM json_each(?))) AND redacted IS NULL ORDER BY seq LIMIT ?`);
@@ -493,6 +526,40 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
       db.exec(`PRAGMA secure_delete = ${String(before === 1 || before === 2 ? before : 0)}`);
     }
     return redactionOf({ ...row, body }, at);
+  }
+
+  function restoreRedactions(redactions: readonly Redaction[]): void {
+    const insertStub = db.prepare(`INSERT INTO ${table} (id, at, type, body, redacted) VALUES (?, ?, ?, ?, ?)`);
+    for (const { id, at, type, reason, redactedAt } of redactions) {
+      if (redactOne(id, reason, redactedAt) !== undefined) continue;
+      const stub: Stub = { reason, at: redactedAt };
+      insertStub.run(id, at, type, JSON.stringify(stub), redactedAt);
+    }
+  }
+
+  function restoreErasures({ prunes, lowWaters }: Erasures): number {
+    for (const { type, at } of lowWaters) raiseLowWater.run(type === undefined ? 1 : 0, type ?? "", at);
+    // Two prunes in one millisecond can have equal records. Thus the restore counts the equal records that the log had before.
+    const had = new Map<string, number>();
+    for (const row of db.prepare(`SELECT at, types, through, count, first, last, head, complete FROM ${table}_prunes`).all() as object[]) {
+      const key = JSON.stringify(Object.values(row));
+      had.set(key, (had.get(key) ?? 0) + 1);
+    }
+    const used = db.prepare(`SELECT 1 AS one FROM ${table}_prunes WHERE n = ?`);
+    const insertRecord = db.prepare(`INSERT INTO ${table}_prunes (n, at, types, through, count, first, last, head, complete) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    let written = 0;
+    for (const { n, at, types, through, count, first, last, head, complete } of prunes) {
+      // A complete prune gives its time to its types. Thus the records replace low-water times that are not readable.
+      if (complete) for (const type of types ?? [undefined]) raiseLowWater.run(type === undefined ? 1 : 0, type ?? "", through);
+      const row = [at, types === undefined ? null : JSON.stringify(types), through, count, first ?? null, last ?? null, head, complete ? 1 : 0] as const;
+      const key = JSON.stringify(row);
+      const equalBefore = had.get(key) ?? 0;
+      had.set(key, equalBefore - 1);
+      if (equalBefore > 0) continue;
+      insertRecord.run(used.get(n) === undefined ? n : null, ...row);
+      written++;
+    }
+    return written;
   }
 
   /** This function does the work in one transaction or one savepoint. A failure after the start breaks the log. */
@@ -623,6 +690,20 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
         throw new BrokenLogError("The rollback of the failed write did not end. Open the log again and replay it.", true, stuck ?? broken);
       }
       broken = undefined;
+    },
+    [RESTORE]: {
+      redacted(redactions) {
+        inTransaction(() => {
+          restoreRedactions(redactions);
+        });
+      },
+      erasures(erasures) {
+        return inOperationSpan(db, { operation: "restore", collection: table }, (span) => {
+          const written = inTransaction(() => restoreErasures(erasures));
+          span.set({ "sqlite.restore.prunes": written, "sqlite.restore.low_waters": erasures.lowWaters.length, "sqlite.restore.redactions": erasures.redacted });
+          return written;
+        });
+      },
     },
   };
 }

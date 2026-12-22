@@ -967,8 +967,11 @@ export interface Salvaged {
   readonly added: number;
   readonly duplicate: number;
   readonly conflict: number;
+  readonly refused: number;
   readonly lost: number;
   readonly redacted: number;
+  readonly prunes: number;
+  readonly lowWaters: number;
   readonly problems: readonly string[];
 }
 

@@ -36,11 +36,11 @@ export interface StatementSpan {
 }
 
 /**
- * These are the facts of one operation of the package with many statements. Examples are the prune of a log and the
- * redaction of an event.
+ * These are the facts of one operation of the package with many statements. Examples are the prune of a log, the
+ * redaction of an event and the restore of a salvage.
  */
 export interface OperationFacts {
-  /** This text is the operation, for example `prune` or `redact`. */
+  /** This text is the operation, for example `prune`, `redact` or `restore`. */
   readonly operation: string;
   /** This text is the table of the operation, for example `events`. */
   readonly collection: string;

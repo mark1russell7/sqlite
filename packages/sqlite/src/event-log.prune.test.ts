@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
 import { EVENT_LOG_SCHEMA_VERSION, eventLog, type LogRecord } from "./event-log.ts";
 import { openEventLog, type EventLogFile } from "./event-log-file.ts";
-import { salvageEventLog } from "./recovery.ts";
 import { schemaVersion } from "./migrate.ts";
 
 interface Note extends LogRecord {
@@ -279,16 +278,5 @@ describe("the schema of a log", () => {
     expect(log.redact("a", { reason: "erase" })?.seq).toBe(1);
     expect(log.prune({ through: time(9) }).count).toBe(1);
     expect(log.head()).toBe(2);
-  });
-
-  it("salvages a log with no redacted event, and counts each redacted event", () => {
-    const path = join(folder, "source.db");
-    const source = open(path);
-    source.appendAll([note("a", 1), note("b", 2), note("c", 3)]);
-    source.redact("b", { reason: "erase" });
-    source.checkpoint("TRUNCATE");
-    const target = open();
-    expect(salvageEventLog(path, target, { parse })).toEqual({ read: 2, added: 2, duplicate: 0, conflict: 0, lost: 0, redacted: 1, problems: [] });
-    expect(ids(target.read())).toEqual(["a", "c"]);
   });
 });
