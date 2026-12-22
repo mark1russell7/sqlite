@@ -8,6 +8,8 @@ import { type Case, CASES } from "./shared.ts";
 import { armOps, type Place } from "./stores.ts";
 
 const ARM = fileURLToPath(new URL("./arm.ts", import.meta.url));
+// Node.js 22 strips the types of TypeScript only with this flag
+const NODE_FLAGS = Number(process.versions.node.split(".")[0]) >= 23 ? [] : ["--experimental-strip-types"];
 const EVENTS = 100;
 let place: Place;
 
@@ -20,7 +22,7 @@ afterAll(() => rmSync(place.dir, { recursive: true, force: true, maxRetries: 5 }
 /** This function starts the child of a case, and gives its exit. */
 async function child(name: string): ReturnType<typeof startProcess> {
   const args = ["--arm", place.arm, "--dir", place.dir, "--events", String(EVENTS), "--writes", "3", "--writers", "2", "--writer-writes", "2", "--history-queries", "2"];
-  return await startProcess([process.execPath, "--disable-warning=ExperimentalWarning", ARM, ...args, "--case", name], { timeoutMs: 60_000, maxBuffer: 2 ** 20 });
+  return await startProcess([process.execPath, ...NODE_FLAGS, "--disable-warning=ExperimentalWarning", ARM, ...args, "--case", name], { timeoutMs: 60_000, maxBuffer: 2 ** 20 });
 }
 
 describe("the child of the comparison", () => {

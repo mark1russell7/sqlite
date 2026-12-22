@@ -30,7 +30,8 @@ export interface WriterPlan {
 
 /** This function starts one writer child. */
 export function startWriter(place: Place, plan: WriterPlan): Running {
-  const args = ["--disable-warning=ExperimentalWarning", WRITER, "--arm", place.arm, "--dir", place.dir, "--events", String(place.events)];
+  // The writer gets the flags of this process, because Node.js 22 strips the types of TypeScript only with a flag
+  const args = [...process.execArgv, WRITER, "--arm", place.arm, "--dir", place.dir, "--events", String(place.events)];
   args.push("--writer", String(plan.writer), "--writes", String(plan.writes), "--run", plan.run);
   if (place.mongoUri !== undefined) args.push("--mongo-uri", place.mongoUri);
   if (plan.stopOnError === true) args.push("--stop-on-error");

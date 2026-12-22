@@ -133,7 +133,7 @@ function freshArm({ place }: Store): FreshArm {
     id: place.arm,
     command: [
       process.execPath,
-      "--disable-warning=ExperimentalWarning",
+      ...process.execArgv,
       ARM,
       "--arm",
       place.arm,
