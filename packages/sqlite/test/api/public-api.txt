@@ -259,6 +259,19 @@ SqliteTraceOptions: build/otel.d.ts#SqliteTraceOptions
 checkpointTelemetry: build/otel.d.ts#checkpointTelemetry
 sqliteTrace: build/otel.d.ts#sqliteTrace
 
+## ./tables (build/tables.d.ts): names
+
+TableFieldKind: build/tables.d.ts#TableFieldKind
+TableReference: build/tables.d.ts#TableReference
+TableSpec: build/tables.d.ts#TableSpec
+TableSpecs: build/tables.d.ts#TableSpecs
+compareRows: build/tables.d.ts#compareRows
+specProblems: build/tables.d.ts#specProblems
+tableKey: build/tables.d.ts#tableKey
+tableProblems: build/tables.d.ts#tableProblems
+tableSql: build/tables.d.ts#tableSql
+tableText: build/tables.d.ts#tableText
+
 ## Declarations
 
 ### build/background-check.d.ts#BackgroundCheckOptions
@@ -1072,6 +1085,45 @@ export interface StatementSource<S extends SourcedStatement> {
 
 ### build/statements.d.ts#eachStatement
 export declare function eachStatement<S extends SourcedStatement>(db: StatementSource<S>, sql: string): Generator<S, void, undefined>;
+
+### build/tables.d.ts#TableFieldKind
+export type TableFieldKind = "text" | "value" | "url" | "day" | "time" | "count" | "order" | readonly string[];
+
+### build/tables.d.ts#TableReference
+export interface TableReference {
+  readonly table: string;
+  readonly field: string;
+}
+
+### build/tables.d.ts#TableSpec
+export interface TableSpec {
+  readonly key: readonly string[];
+  readonly required: Readonly<Record<string, TableFieldKind>>;
+  readonly optional?: Readonly<Record<string, TableFieldKind>>;
+  readonly unique?: readonly string[];
+  readonly references?: Readonly<Record<string, TableReference>>;
+}
+
+### build/tables.d.ts#TableSpecs
+export type TableSpecs = Readonly<Record<string, TableSpec>>;
+
+### build/tables.d.ts#compareRows
+export declare function compareRows(spec: TableSpec, a: object, b: object): number;
+
+### build/tables.d.ts#specProblems
+export declare function specProblems(specs: TableSpecs): string[];
+
+### build/tables.d.ts#tableKey
+export declare function tableKey(spec: TableSpec, row: object): string;
+
+### build/tables.d.ts#tableProblems
+export declare function tableProblems(specs: TableSpecs, rows: Readonly<Record<string, readonly unknown[]>>): string[];
+
+### build/tables.d.ts#tableSql
+export declare function tableSql(specs: TableSpecs): string;
+
+### build/tables.d.ts#tableText
+export declare function tableText(spec: TableSpec, rows: readonly object[]): string;
 
 ### build/trace.d.ts#OperationFacts
 export interface OperationFacts {
