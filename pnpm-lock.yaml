@@ -205,10 +205,10 @@ importers:
         version: 2.1.5
       '@mark1russell7/ste-lint':
         specifier: ^0.12.0
-        version: 0.12.0
+        version: 0.12.1
       '@mark1russell7/template-cli':
         specifier: ^0.1.7
-        version: 0.1.17
+        version: 0.1.18
       '@swc/core':
         specifier: ^1.15.0
         version: 1.16.30
@@ -933,13 +933,13 @@ packages:
       react:
         optional: true
 
-  '@mark1russell7/ste-lint@0.12.0':
-    resolution: {integrity: sha512-zeD3SmwOtjOyM3BEfL2h1ltyU4BkYcZ4YoFgciHf/CgChaoCO74uUIjho3YKBC4agWrqiuQwrv91AvL3LeKu3g==}
+  '@mark1russell7/ste-lint@0.12.1':
+    resolution: {integrity: sha512-wu4/cj7h8QAHn7LjdPxe5LbYubAfjlundRz5YCkqFmrMNWS8nShjaK0gPuqnlZoRUF9TRBXCduDUzljLfrPYrw==}
     engines: {node: '>=22'}
     hasBin: true
 
-  '@mark1russell7/template-cli@0.1.17':
-    resolution: {integrity: sha512-x+JnPAEbf9Bo1mvSuduVQuICTq9DcdRd5MmOY/vDjqqhzz8fEEBhHa15Jza9SjfmC5mTDlMcPb7WaV/kKQ4UiA==}
+  '@mark1russell7/template-cli@0.1.18':
+    resolution: {integrity: sha512-dFltiepqFAoaK5gOKtUM6ACQV35q0DL5qRcmSyAkDlT256IqGtrKWMYb2abwvWw1LiBCAUuZA8qiRlhxJMOUqg==}
     engines: {node: '>=22.12'}
     hasBin: true
 
@@ -2577,11 +2577,6 @@ packages:
   tweetnacl@0.14.5:
     resolution: {integrity: sha512-KXXFFdAbFXY4geFIwoyNK+f5Z1b7swfXABfL7HXCmoIWMKU3dmS26672A4EeQtDzLKy7SXmfBu51JolvEKwtGA==}
 
-  typescript@6.0.3:
-    resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
-    engines: {node: '>=14.17'}
-    hasBin: true
-
   typescript@7.0.2:
     resolution: {integrity: sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==}
     engines: {node: '>=16.20.0'}
@@ -3234,12 +3229,13 @@ snapshots:
       '@mark1russell7/rigor-statistics': 0.2.37
       '@mark1russell7/text': 0.0.40
 
-  '@mark1russell7/ste-lint@0.12.0':
+  '@mark1russell7/ste-lint@0.12.1':
     dependencies:
+      '@babel/parser': 7.29.15
       '@mark1russell7/files': 0.0.13
-      typescript: 6.0.3
+      js-tokens: 10.0.2
 
-  '@mark1russell7/template-cli@0.1.17':
+  '@mark1russell7/template-cli@0.1.18':
     dependencies:
       '@clack/prompts': 1.9.0
 
@@ -4736,8 +4732,6 @@ snapshots:
       fsevents: 2.3.3
 
   tweetnacl@0.14.5: {}
-
-  typescript@6.0.3: {}
 
   typescript@7.0.2:
     optionalDependencies:
