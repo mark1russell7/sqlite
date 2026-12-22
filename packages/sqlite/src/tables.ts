@@ -222,8 +222,9 @@ function condition(column: string, kind: TableFieldKind): string {
       const seconds = `substr(${column}, 1, 19)`;
       const clock = [digits.repeat(2), digits.repeat(2), digits.repeat(2)].join(":");
       const fraction = `substr(${column}, 21, length(${column}) - 21)`;
+      // The SQLite of Node 22 keeps the hour 24 in strftime, so the condition also reads the hour
       return (
-        `${seconds} GLOB '${day}T${clock}' AND strftime('%Y-%m-%dT%H:%M:%S', ${seconds}) IS ${seconds} AND ` +
+        `${seconds} GLOB '${day}T${clock}' AND substr(${column}, 12, 2) < '24' AND strftime('%Y-%m-%dT%H:%M:%S', ${seconds}) IS ${seconds} AND ` +
         `(substr(${column}, 20) = 'Z' OR (${column} GLOB '*Z' AND substr(${column}, 20, 1) = '.' AND ${fraction} <> '' AND ${fraction} NOT GLOB '*[^0-9]*'))`
       );
     }

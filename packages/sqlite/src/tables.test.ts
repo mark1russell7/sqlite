@@ -153,6 +153,15 @@ describe("tableSql", () => {
     expect(Math.min(accepted, refused)).toBeGreaterThan(50);
   });
 
+  it("refuses the hour 24, as tableProblems does, on each version of SQLite", () => {
+    const specs: TableSpecs = { t: { key: ["id"], required: { id: "order", v: "time" } } };
+    for (const [v, good] of [["2026-02-28T23:59:59Z", true], ["2026-02-28T24:00:00Z", false], ["2026-02-28T24:00:00.5Z", false]] as const) {
+      const rows = { t: [{ id: 1, v }] };
+      expect(tableProblems(specs, rows).length === 0, v).toBe(good);
+      expect(accepts(specs, rows), v).toBe(good);
+    }
+  });
+
   it("agrees with tableProblems on the keys, the unique fields and the references, in each order of the tables", () => {
     const small = fc.constantFrom("a", "b", "c");
     const source = fc.record({ id: small, at: fc.constantFrom("2026-11-13T06:27:24Z", "2026-11-14T06:27:24Z") });
