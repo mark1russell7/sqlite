@@ -1,5 +1,34 @@
 # Changelog of @mark1russell7/sqlite
 
+## 0.10.4
+
+### Patch Changes
+
+- 3f27ae0: `CheckpointWorker.pause()` rejects after a `stop` or the end of the worker, also when an earlier pause is open. Before, a second caller got the resolved promise of the first pause, and it did not know that the worker was gone.
+  
+  PATCH: a bug fix. The documentation already told that the promise rejects when the worker ended.
+- 3f27ae0: A salvage keeps the prunes and the redactions of a broken log.
+  
+  - `salvageEventLog` gives the new log the low-water times, the prune records and the stub of each redacted event. `openCheckedEventLog` uses it for its recovery.
+  - After the salvage, an append of a removed event gives `pruned`, and an append of a redacted event gives `redacted`. Before, such an event came back.
+  - The result has three new counts: `refused`, `prunes` and `lowWaters`.
+  - With `sqliteTrace`, the restore gives one span `restore events` and one log record.
+  
+  PATCH before 1.0.0: a fix, and new fields of a result.
+- 3f27ae0: A `stop()` of a worker of checkpoints directly after its start no longer stops the whole process on Node.js 22.13.
+  
+  - The script of the worker loads `node:sqlite` with `process.getBuiltinModule`, not with an `await` at its top level. On Node.js 22.13, a `terminate()` at the end of such a module can give a fatal fault of V8 (`SIGTRAP`).
+  - The script of `checkIntegrityInBackground` has the same change, because an abort terminates its worker.
+  
+  PATCH: a bug fix with no change of the API.
+- 3f27ae0: The check of the SQLite version uses the shared version order.
+  
+  - `hasNoopCheckpoint` compares the version with `compareIntdot` of `@mark1russell7/package-id`. The local parse of a version is not there now.
+  - A version text that is not whole numbers and dots, for example `4.x`, gives `false`. Thus `checkpoint` refuses the mode `NOOP` for it.
+  - The build copies the version order into the package, so the package still has no dependency at run time.
+  
+  PATCH before 1.0.0: an internal change with no change of the API.
+
 ## 0.10.3
 
 ### Patch Changes
