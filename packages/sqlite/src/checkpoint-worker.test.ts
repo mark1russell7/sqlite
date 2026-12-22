@@ -1,6 +1,8 @@
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { startProcess } from "@mark1russell7/rigor-bench/fresh";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Checkpointed } from "./checkpoint.ts";
 import { setAutocheckpoint } from "./checkpoint.ts";
@@ -138,8 +140,11 @@ describe("the worker of checkpoints", () => {
   it("has a source that names the functions of this build, and the filter of the warning", () => {
     const source = checkpointSource();
     expect(source).toContain(`${checkpointRound.name}(data, ports, state)`);
-    expect(source).toContain('await import("node:sqlite")');
-    expect(source.indexOf("process.emitWarning =")).toBeLessThan(source.indexOf('import("node:sqlite")'));
+    const load = source.indexOf('process.getBuiltinModule("node:sqlite")');
+    expect(load).toBeGreaterThan(-1);
+    expect(source.indexOf("process.emitWarning =")).toBeLessThan(load);
+    // A module with an await at its top level can stop the process at a terminate, on Node.js 22.13
+    expect(source).not.toMatch(/\bawait\b/);
   });
 
   it("refuses a limit that is not a whole number of 1 or more", () => {
@@ -211,6 +216,50 @@ describe("the worker of checkpoints", () => {
     }
     await expect(worker.round()).rejects.toThrow("ended");
     await expect(worker.pause()).rejects.toThrow("ended");
+  });
+
+  it("does not stop the process when a stop comes directly after the start", async () => {
+    // A stop in the last part of the evaluation of the module of a worker can stop the whole process. Thus a child has the workers.
+    const script = [
+      'import { Worker } from "node:worker_threads";',
+      `const url = new URL("data:text/javascript," + encodeURIComponent(${JSON.stringify(checkpointSource())}));`,
+      "const workerData = { files: [], folders: [], everyMs: 1000000, behindPages: 1, slowMs: 1 };",
+      "for (let n = 0; n < 200; n += 1) {",
+      "  const worker = new Worker(url, { workerData, env: {}, execArgv: [], stdout: true, stderr: true });",
+      '  await new Promise((resolve) => worker.once("message", resolve));',
+      "  const until = performance.now() + (n % 20) * 0.02;",
+      "  while (performance.now() < until);",
+      "  await worker.terminate();",
+      "}",
+      'console.log("each worker ended");',
+    ].join("\n");
+    const exit = await startProcess([process.execPath, "--input-type=module", "--eval", script], { timeoutMs: 60_000, maxBuffer: 2 ** 20 });
+    expect(exit.stderr).toBe("");
+    expect(exit.stdout).toBe("each worker ended\n");
+  }, 70_000);
+
+  it("refuses a pause after the stop or the end of the worker, also when an earlier pause is open", async () => {
+    const stopped = startCheckpointWorker({ files: [], onNote: () => undefined });
+    await stopped.pause();
+    const stop = stopped.stop();
+    // The thread did not end yet, but the caller stopped it.
+    await expect(stopped.pause()).rejects.toThrow("ended");
+    await stop;
+    await expect(stopped.pause()).rejects.toThrow("ended");
+
+    // The end of the thread with no call of `stop`, as after a crash.
+    const unref = vi.spyOn(Worker.prototype, "unref");
+    let end: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const crashed = startCheckpointWorker({ files: [], onNote: () => undefined, onEnd: () => end() });
+    const thread = unref.mock.contexts[0] as Worker;
+    unref.mockRestore();
+    await crashed.pause();
+    await thread.terminate();
+    await ended;
+    await expect(crashed.pause()).rejects.toThrow("ended");
   });
 });
 

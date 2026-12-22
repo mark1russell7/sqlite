@@ -130,6 +130,13 @@ describe("checkIntegrityInBackground", () => {
     expect(started).toBe(false);
   });
 
+  it("has a script with no await, because an abort at the end of such a module can stop the process on Node.js 22.13", () => {
+    // The worker and the child have the same body
+    const script = childCommand({ path: file, sql: "PRAGMA quick_check", busyTimeoutMs: 1, warning: SQLITE_WARNING }, 0).args.at(-1);
+    expect(script).toContain('process.getBuiltinModule("node:sqlite")');
+    expect(script).not.toMatch(/\bawait\b/);
+  });
+
   it("rejects with the reason of an abort, and the worker ends", async () => {
     writeLog(file);
     const controller = new AbortController();

@@ -163,9 +163,9 @@ function inOperation<T>(tracer: Tracer, log: Diagnostics, namespace: string | un
  *   its kind, and `sqlite.transaction.commit` is false for a dry run.
  * - A fault of SQLite sets the status ERROR, with the kind of the fault as `error.type`, for example `busy` or `locked`.
  * - Each prune and each redaction of a log gets an INTERNAL span, for example `prune events`. Its transaction is a
- *   child of that span. The attribute `db.operation.name` is `prune` or `redact`. The facts of the result are
- *   attributes, for example `sqlite.prune.count`. No attribute holds an event body or the reason of a redaction.
- * - Each prune and each redaction also emits one log record through `@mark1russell7/otel-ts/log`, with the same
+ *   child of that span. The restore of the prunes in a salvage gets such a span too. The attribute `db.operation.name`
+ *   is `prune`, `redact` or `restore`. The facts of the result are attributes, for example `sqlite.prune.count`. No attribute holds an event body or the reason of a redaction.
+ * - Each of these operations also emits one log record through `@mark1russell7/otel-ts/log`, with the same
  *   attributes. The level is INFO for a result. For an error, the level is ERROR, with the error record. With no
  *   logger provider, the record goes nowhere.
  *

@@ -326,7 +326,10 @@ export function checkpointWorker(data: CheckpointData, ports: CheckpointWorkerPo
 /**
  * This function gives the source of the worker: the functions of this module that the worker uses, as one JavaScript module.
  * The script starts each function by its name in this build, thus a bundle that changes a name gives a good script too.
- * The filter of the experimental warning is a copy of `isSqliteWarning`, and it goes on before the import of `node:sqlite`.
+ * The filter of the experimental warning is a copy of `isSqliteWarning`, and it goes on before the load of `node:sqlite`.
+ *
+ * The source has no `await` at its top level. On Node.js 22.13, a `terminate()` at the end of the evaluation of such a
+ * module can stop the whole process with a fault of V8.
  */
 export function checkpointSource(): string {
   return [
@@ -340,7 +343,7 @@ export function checkpointSource(): string {
     `  if (kind === "ExperimentalWarning" && String(text).startsWith(${JSON.stringify(SQLITE_WARNING)})) return;`,
     "  emitWarning.call(process, warning, ...rest);",
     "};",
-    'const sqlite = await import("node:sqlite");',
+    'const sqlite = process.getBuiltinModule("node:sqlite");',
     'const Open = typeof sqlite.Database === "function" ? sqlite.Database : sqlite.DatabaseSync;',
     // The first salt of the header of a WAL file: 4 bytes at the offset 16, big-endian.
     "const walSalt = (path) => {",
@@ -422,7 +425,8 @@ export interface CheckpointWorker {
   stop(): Promise<void>;
   /**
    * This function stops the rounds of the timer. Its promise resolves when no round runs: a round in progress ends first.
-   * Each pause needs one `resume`. The promise rejects when the worker ended.
+   * Each pause needs one `resume`. The promise rejects after a `stop` or the end of the worker, also when an earlier pause
+   * is open.
    */
   pause(): Promise<void>;
   /** This function ends one pause. After the last `resume`, the rounds of the timer start again. */
@@ -480,6 +484,9 @@ export function startCheckpointWorker(options: CheckpointWorkerOptions): Checkpo
   // The requests that wait for a reply, by their id. The end of the worker rejects each of them.
   const waiting = new Map<number, { readonly resolve: (reply: CheckpointReply) => void; readonly reject: (error: unknown) => void }>();
   let ended: Error | undefined;
+  let pauses = 0;
+  /** The reply of the open pause. The end of the worker clears it, because an ended worker holds no pause. */
+  let pausing: Promise<void> | undefined;
   const ready = new Promise<void>((resolve, reject) => {
     worker.on("message", (message: CheckpointNote | CheckpointReply | { readonly kind: "ready" }) => {
       if (message.kind === "ready") resolve();
@@ -499,6 +506,7 @@ export function startCheckpointWorker(options: CheckpointWorkerOptions): Checkpo
     ended = new Error("The worker of checkpoints ended.", error === undefined ? {} : { cause: error });
     for (const request of waiting.values()) request.reject(ended);
     waiting.clear();
+    pausing = undefined;
     if (stopping === undefined) options.onEnd?.(error);
   };
   worker.on("error", (error) => end(error));
@@ -540,8 +548,6 @@ export function startCheckpointWorker(options: CheckpointWorkerOptions): Checkpo
       },
     );
   };
-  let pauses = 0;
-  let pausing: Promise<void> | undefined;
   return {
     ready,
     stop: () => {
@@ -549,6 +555,8 @@ export function startCheckpointWorker(options: CheckpointWorkerOptions): Checkpo
       return stopping;
     },
     pause: () => {
+      // After a stop, the thread can still run for a moment. An earlier pause then gives no hold to a new caller.
+      if (stopping !== undefined) return Promise.reject(ended ?? new Error("The worker of checkpoints ended: the caller stopped it."));
       pauses += 1;
       pausing ??= ask((id) => ({ kind: "pause", id })).then(() => undefined);
       return pausing;

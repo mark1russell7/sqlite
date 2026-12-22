@@ -8,7 +8,20 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSy
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { checkTable, type EventLog, type LogRecord } from "./event-log.ts";
+import {
+  checkTable,
+  pruneRecordOf,
+  redactionOf,
+  RESTORE,
+  type EventLog,
+  type FullRow,
+  type LogRecord,
+  type LowWater,
+  type PruneRecord,
+  type PruneRow,
+  type Redaction,
+  type RestorableLog,
+} from "./event-log.ts";
 import { sqliteFault, type SqliteFault } from "./faults.ts";
 import { NodeDatabase } from "./node-sqlite.ts";
 import { parseFunction, type Parse } from "./schema.ts";
@@ -216,10 +229,19 @@ export interface Salvaged {
   readonly added: number;
   readonly duplicate: number;
   readonly conflict: number;
+  /**
+   * This value is the count of read events that the new log refused, because a prune or a redaction of the new log covers
+   * them. It is 0 for a new log that is empty.
+   */
+  readonly refused: number;
   /** This value is the count of positions of the broken log that the salvage could not read or parse. */
   readonly lost: number;
-  /** This value is the count of redacted events. The salvage does not copy them, because a redacted event has no body. */
+  /** This value is the count of redacted events. The new log gets the stub of each one, thus an append of its id gives `redacted`. */
   readonly redacted: number;
+  /** This value is the count of prune records that the new log got from the broken log. */
+  readonly prunes: number;
+  /** This value is the count of low-water times that the salvage read from the broken log. */
+  readonly lowWaters: number;
   /** This value has the text of each problem, for the report of the recovery. */
   readonly problems: readonly string[];
 }
@@ -238,8 +260,9 @@ const GAP = 1000;
  * The function first reads the log in order. When the read stops at a broken page, it reads each later position alone,
  * up to the last position. When the last position is not readable, it stops after 1000 positions with no event.
  *
- * The salvage does not copy a redacted event: it counts it in `redacted`. The new log does not get the prune records or
- * the low-water times of the broken log.
+ * The salvage also keeps what the broken log removed. The new log gets the stub of each redacted event, the prune records
+ * and the low-water times. Thus a late copy of a removed event gives `pruned`, and a late copy of a redacted event gives
+ * `redacted`. The new log counts its positions from its own head. A prune record keeps the positions of the broken log.
  *
  * @param source - The path of the broken file, for example `database` of the result of `quarantine`.
  * @param target - The new log.
@@ -248,23 +271,36 @@ const GAP = 1000;
 export function salvageEventLog<E extends LogRecord>(source: string, target: EventLog<E>, options: SalvageOptions<E>): Salvaged {
   const table = options.table ?? "events";
   checkTable(table);
-  const counts = { read: 0, added: 0, duplicate: 0, conflict: 0, lost: 0, redacted: 0 };
+  const counts = { read: 0, added: 0, duplicate: 0, conflict: 0, refused: 0, lost: 0, redacted: 0, prunes: 0, lowWaters: 0 };
   const problems: string[] = [];
+  // A log that is not from this package can have no restore
+  const restore = (target as EventLog<E> & Partial<RestorableLog>)[RESTORE];
   let pending: E[] = [];
+  let stubs: Redaction[] = [];
   const parse = parseFunction(options.parse);
+  // At most one of the two lists has entries, so the new log gets the events and the stubs in the order of the broken log
   const flush = (): void => {
+    if (stubs.length > 0) restore?.redacted(stubs);
+    stubs = [];
+    if (pending.length === 0) return;
     for (const result of target.appendAll(pending)) {
       if (result.kind === "added") counts.added++;
       else if (result.kind === "duplicate") counts.duplicate++;
       else if (result.kind === "conflict") counts.conflict++;
+      else counts.refused++;
     }
     pending = [];
   };
-  const take = (seq: number, body: string, redacted: unknown): void => {
-    if (redacted !== null && redacted !== undefined) {
+  const take = (row: FullRow): void => {
+    const { seq, body, redacted } = row;
+    if (redacted !== null) {
       counts.redacted++;
+      if (pending.length > 0) flush();
+      stubs.push(redactionOf(row, redacted));
+      if (stubs.length >= BATCH) flush();
       return;
     }
+    if (stubs.length > 0) flush();
     try {
       pending.push(parse(JSON.parse(body)));
       counts.read++;
@@ -295,17 +331,17 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
   }
   try {
     // A log of 0.9 or older has no column of redactions
-    const redactedColumn = hasColumn(db, table, "redacted") ? "redacted" : "NULL AS redacted";
+    const columns = `seq, id, at, type, body, ${hasColumn(db, table, "redacted") ? "redacted" : "NULL AS redacted"}`;
     let last = 0;
     let complete = false;
     try {
       // The read takes pages of rows with all(), not iterate(). On Node.js 22.13, a garbage collection during an iterate()
       // can finalize the statement of the iterator, and the read then stops with ERR_INVALID_STATE.
-      const page = db.prepare(`SELECT seq, body, ${redactedColumn} FROM ${table} WHERE seq > ? ORDER BY seq LIMIT ${String(READ_ROWS)}`);
+      const page = db.prepare(`SELECT ${columns} FROM ${table} WHERE seq > ? ORDER BY seq LIMIT ${String(READ_ROWS)}`);
       for (;;) {
-        const rows = page.all(last) as { seq: number; body: string; redacted: unknown }[];
+        const rows = page.all(last) as unknown as FullRow[];
         for (const row of rows) {
-          take(row.seq, row.body, row.redacted);
+          take(row);
           last = row.seq;
         }
         if (rows.length < READ_ROWS) break;
@@ -320,7 +356,7 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
       if (high === undefined) problems.push(`The last position is not readable. The salvage stops after ${String(GAP)} positions with no event.`);
       let probe;
       try {
-        probe = db.prepare(`SELECT body, ${redactedColumn} FROM ${table} WHERE seq = ?`);
+        probe = db.prepare(`SELECT ${columns} FROM ${table} WHERE seq = ?`);
       } catch (error) {
         if (!isBrokenFile(error)) throw error;
         problems.push(`The table is not readable: ${messageOf(error)}`);
@@ -328,14 +364,14 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
       let misses = 0;
       for (let seq = last + 1; probe !== undefined && (high === undefined ? misses < GAP : seq <= high); seq++) {
         try {
-          const row = probe.get(seq) as { body: string; redacted: unknown } | undefined;
+          const row = probe.get(seq) as FullRow | undefined;
           if (row === undefined) {
             misses++;
             continue;
           }
           noteFailures();
           misses = 0;
-          take(seq, row.body, row.redacted);
+          take(row);
         } catch (error) {
           if (!isBrokenFile(error)) throw error;
           misses++;
@@ -347,10 +383,57 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
       else if (failedFrom !== 0) problems.push(`The positions from ${String(failedFrom)} are not readable, and the end of the log is not known.`);
     }
     flush();
+    // The low-water times come after the events: they refuse an event that a prune kept, for example the event at the head
+    const lowWaters = readLowWaters(db, table, problems);
+    const prunes = readPrunes(db, table, problems);
+    counts.lowWaters = lowWaters.length;
+    if (lowWaters.length + prunes.length + counts.redacted > 0) {
+      if (restore === undefined) problems.push("The new log has no restore, so it did not get the low-water times, the prune records or the redacted events.");
+      else counts.prunes = restore.erasures({ lowWaters, prunes, redacted: counts.redacted });
+    }
   } finally {
     db.close();
   }
   return { ...counts, problems };
+}
+
+/**
+ * This function reads the rows of a table of a broken log in pages, by their row numbers. A log of 0.9 or older does not
+ * have the table, and then it gives no row. After a broken page, it gives the rows before the page and a problem.
+ */
+function readRows<T, R>(db: DatabaseSync, table: string, columns: string, what: string, problems: string[], rowOf: (row: T) => R): R[] {
+  const rows: R[] = [];
+  let last = 0;
+  try {
+    const page = db.prepare(`SELECT rowid AS position, ${columns} FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ${String(READ_ROWS)}`);
+    for (;;) {
+      const read = page.all(last) as unknown as (T & { readonly position: number })[];
+      for (const row of read) {
+        last = row.position;
+        try {
+          rows.push(rowOf(row));
+        } catch (error) {
+          problems.push(`The row ${String(last)} of ${what} is not valid: ${messageOf(error)}`);
+        }
+      }
+      if (read.length < READ_ROWS) return rows;
+    }
+  } catch (error) {
+    if (sqliteFault(error)?.kind === "sql") return rows;
+    if (!isBrokenFile(error)) throw error;
+    problems.push(`The read of ${what} stopped after the row ${String(last)}, so the new log can add a removed event again: ${messageOf(error)}`);
+    return rows;
+  }
+}
+
+/** This function reads the low-water times of a broken log. */
+function readLowWaters(db: DatabaseSync, table: string, problems: string[]): LowWater[] {
+  return readRows(db, `${table}_low_water`, "every, type, at", "the low-water times", problems, (row: { every: number; type: string; at: string }) => ({ type: row.every === 1 ? undefined : row.type, at: row.at }));
+}
+
+/** This function reads the prune records of a broken log. */
+function readPrunes(db: DatabaseSync, table: string, problems: string[]): PruneRecord[] {
+  return readRows(db, `${table}_prunes`, "n, at, types, through, count, first, last, head, complete", "the prune records", problems, (row: PruneRow) => pruneRecordOf(row));
 }
 
 /** This function tells if a table of a broken file has a column. A table that SQLite cannot read gives false. */

@@ -1,6 +1,6 @@
 /**
  * The store comparison and its children share these parts: the arms, the events, the
- * measures and the format of a record.
+ * cases, the ratios and the format of a record.
  *
  * The question: which store keeps a busy log of record changes on Windows? The arms are the three candidates.
  * - `git`: each change is a commit and a push, with the same 8 git commands as a commit queue that pushes each write.
@@ -8,7 +8,9 @@
  * - `sqlite-normal`: the same log with `synchronous` NORMAL. A power cut can lose its last commits. A process stop cannot.
  * - `mongo`: each change is one insert in a Mongo 7 replica set of one member, with the write concern `majority` and `j`.
  */
-import { quantile } from "@mark1russell7/rigor-statistics";
+import { balancedRounds, type CaseInterval, caseIntervals } from "@mark1russell7/rigor-bench";
+import type { FreshRecord, FreshRun } from "@mark1russell7/rigor-bench/fresh";
+import { median, quantile } from "@mark1russell7/rigor-statistics";
 import type { LogRecord } from "../src/index.ts";
 
 /** The arms of the comparison. */
@@ -31,8 +33,51 @@ export const RECORDS_PER_FOLDER = 1000;
 /** The count of characters of the summary of each event. With its other fields, one event takes approximately 1 KiB. */
 export const PAD_CHARS = 800;
 
-/** The format of a record of one arm at one rung. */
-export const COMPARE_FORMAT = "sqlite-compare/1";
+/** The format of a record of one rung. */
+export const COMPARE_FORMAT = "sqlite-compare/2";
+
+/** The timed cases. Each child of the bench times one case of one arm. */
+export const CASES = ["write", "concurrent", "history", "backup"] as const;
+
+/** The name of one timed case. */
+export type Case = (typeof CASES)[number];
+
+/** The text of each case, with the meaning of its time. */
+export const CASE_TEXT: Readonly<Record<Case, string>> = {
+  write: "one write, the median of one writer",
+  concurrent: "one write of several writers at the same time, the wall time over the count",
+  history: "the history of one record, the median",
+  backup: "a copy of the store and its restore with a check (each push of git is its copy)",
+};
+
+/** This function tells if a text is the name of a timed case. */
+export function isCase(text: string): text is Case {
+  return (CASES as readonly string[]).includes(text);
+}
+
+/** The fewest rounds that give an interval of a median at the level 0.95. */
+export const MIN_ROUNDS = 6;
+
+/** This function gives the arm that each other arm is compared with: `sqlite`, or the first arm of a run with no `sqlite`. */
+export function baseOf(arms: readonly Arm[]): Arm {
+  const base = arms.includes("sqlite") ? "sqlite" : arms[0];
+  if (base === undefined) throw new RangeError("The comparison needs 1 arm or more.");
+  return base;
+}
+
+/**
+ * This function gives the count of rounds of a run of `arms` arms and one A/A copy of the base. The count gives each arm
+ * each position the same count of times, and it is `MIN_ROUNDS` or more.
+ */
+export function roundsOf(arms: number): number {
+  const balanced = balancedRounds(arms + 1);
+  return balanced * Math.ceil(MIN_ROUNDS / balanced);
+}
+
+/** This function gives the share of one round in a total count of operations. The share is `least` or more. */
+export function perRound(total: number, rounds: number, least: number): number {
+  return Math.max(least, Math.ceil(total / rounds));
+}
 
 /** One change of one record: the event of each arm. */
 export interface ChangeEvent extends LogRecord {
@@ -141,64 +186,127 @@ export function latencyOf(ms: readonly number[]): Latency {
   };
 }
 
-/** The record of one arm at one rung. */
-export interface CompareRecord {
-  readonly format: typeof COMPARE_FORMAT;
+/** The fields of the child line of the case `write`. */
+export interface WriteFacts {
+  /** The time of each write in ms. */
+  readonly samples: readonly number[];
+  readonly errors: number;
+  readonly error: string;
+  /** The count of processes that the writer started. */
+  readonly starts: number;
+  /** The resident memory of the writer at its end, in bytes. */
+  readonly rss: number;
+}
+
+/** The fields of the child line of the case `concurrent`. */
+export interface ConcurrentFacts {
+  readonly samples: readonly number[];
+  readonly writers: number;
+  readonly writes: number;
+  readonly errors: number;
+  readonly error: string;
+}
+
+/** The fields of the child line of the case `history`. */
+export interface HistoryFacts {
+  readonly samples: readonly number[];
+  readonly eventsPerRecord: number;
+}
+
+/** The copy of the whole store, and its restore into a new place with a check. */
+export interface BackupFacts {
+  readonly backupMs: number;
+  readonly bytes: number;
+  readonly restoreMs: number;
+  readonly restoredEvents: number;
+}
+
+/** The fields of the child line of each case. */
+export interface CaseFacts {
+  readonly write: WriteFacts;
+  readonly concurrent: ConcurrentFacts;
+  readonly history: HistoryFacts;
+  readonly backup: BackupFacts;
+}
+
+/** The result of the stops of a store process with no warning, during a run of writes. */
+export interface CrashFacts {
+  /** The process that the stop ends: the writer, or the server of the store. */
+  readonly stopped: "writer" | "server";
+  readonly acknowledged: number;
+  /** The acknowledged writes that the store does not have after the stop. */
+  readonly lost: number;
+  /** The lock files that stay after the stop. */
+  readonly staleLocks: readonly string[];
+  /** True when a new write works after the stop with no manual step. */
+  readonly writeAfter: boolean;
+  readonly writeAfterError: string;
+  /** The median time from the stop to the first good write in ms, or null when no write worked with no manual step. */
+  readonly recoveryMs: number | null;
+}
+
+/** The facts of one arm at one rung that are not a timed case. */
+export interface ArmFacts {
   readonly arm: Arm;
-  readonly events: number;
-  readonly records: number;
-  readonly runner: string;
-  readonly platform: string;
-  readonly cpu: string;
-  readonly node: string;
   /** The version of the store: git, SQLite or Mongo. */
   readonly store: string;
   readonly buildMs: number;
-  /** One writer, one write after the other. */
-  readonly sequential: Latency & {
-    readonly startsPerWrite: number;
-    readonly writerRss: number;
-    readonly serverRss: number | null;
-  };
-  /** Several writers at the same time. */
-  readonly concurrent: {
-    readonly writers: number;
-    readonly writes: number;
-    readonly errors: number;
-    readonly error: string;
-    readonly wallMs: number;
-    readonly perSecond: number;
-    readonly latency: Latency;
-  };
-  /** The history of one record: each of its events in order. */
-  readonly history: {
-    readonly queries: number;
-    readonly p50: number;
-    readonly max: number;
-    readonly eventsPerRecord: number;
-  };
-  /** The copy of the whole store, and its restore into a new place with a check. */
-  readonly backup: {
-    readonly ms: number;
-    readonly bytes: number;
-    readonly restoreMs: number;
-    readonly restoredEvents: number;
-  };
-  /** A stop of the store process with no warning, during a run of writes. */
-  readonly crash: {
-    /** The process that the stop ends: the writer, or the server of the store. */
-    readonly stopped: "writer" | "server";
-    readonly acknowledged: number;
-    /** The acknowledged writes that the store does not have after the stop. */
-    readonly lost: number;
-    /** The lock files that stay after the stop. */
-    readonly staleLocks: readonly string[];
-    /** True when a new write works after the stop with no manual step. */
-    readonly writeAfter: boolean;
-    readonly writeAfterError: string;
-    /** The time from the stop to the first good write, in ms. */
-    readonly recoveryMs: number;
-  };
+  readonly serverRss: number | null;
+  readonly crash: CrashFacts;
+}
+
+/** The ratio of an arm to the base for one case: the time of the arm over the time of the base, with its interval. */
+export interface ArmRatio extends CaseInterval {
+  readonly arm: Arm;
+  /** True for the A/A pair: two copies of the base. Its interval contains 1 when the runner has no bias. */
+  readonly aa: boolean;
+}
+
+/** The record of one rung: the arms, the paired rounds and the ratios. */
+export interface CompareRecord {
+  readonly format: typeof COMPARE_FORMAT;
+  readonly events: number;
+  readonly records: number;
+  readonly runner: string;
+  readonly commit: string;
+  readonly at: string;
+  readonly platform: string;
+  readonly cpu: string;
+  readonly node: string;
+  readonly rounds: number;
+  readonly base: Arm;
+  readonly arms: readonly ArmFacts[];
+  readonly ratios: readonly ArmRatio[];
+  readonly skipped: FreshRun["skipped"];
+  /** The records of each pair, by the id of the pair, as the fresh runner gives them. */
+  readonly pairs: FreshRun["pairs"];
+}
+
+/** This function gives the id of the A/A pair of a base. */
+function aaOf(base: Arm): string {
+  return `${base}~aa`;
+}
+
+/**
+ * This function gives the ratio of each arm and of the A/A pair for each case, with the interval of its median over the
+ * rounds. The interval comes from `medianInterval` of `@mark1russell7/rigor-statistics`, at the level 0.95.
+ */
+export function ratiosOf(pairs: FreshRun["pairs"], base: Arm, arms: readonly Arm[]): ArmRatio[] {
+  const others = arms.filter((arm) => arm !== base).map((arm) => ({ arm, aa: false, id: arm as string }));
+  return [...others, { arm: base, aa: true, id: aaOf(base) }].flatMap(({ arm, aa, id }) => caseIntervals(pairs[id] ?? []).map((each) => ({ arm, aa, ...each })));
+}
+
+/** The children of one arm on one case: the time of each child, and its fields. */
+export interface Children<C extends Case> {
+  readonly ms: readonly number[];
+  readonly facts: readonly CaseFacts[C][];
+}
+
+/** This function gives the children of an arm on a case. The base has one child for each round, which all pairs share. */
+export function childrenOf<C extends Case>(record: Pick<CompareRecord, "pairs" | "base">, arm: Arm, name: C): Children<C> {
+  const side = arm === record.base ? "a" : "b";
+  const rows: readonly FreshRecord[] = (record.pairs[arm === record.base ? aaOf(arm) : arm] ?? []).filter((row) => row.case === name);
+  return { ms: rows.map((row) => row[side]), facts: rows.map((row) => row.fields?.[side].extra as unknown as CaseFacts[C]) };
 }
 
 /** This function gives a number for a table: a short form with at most 3 significant digits. */
@@ -213,14 +321,31 @@ export function mb(bytes: number | null): string {
   return bytes === null ? "-" : `${(bytes / 2 ** 20).toFixed(bytes >= 100 * 2 ** 20 ? 0 : 1)} MB`;
 }
 
-/** This function gives the Markdown table of the records, one row for each arm and rung. */
-export function compareTable(records: readonly CompareRecord[]): string {
+/** This function gives the median of a list, or `NaN` for an empty list. */
+function mid(values: readonly number[]): number {
+  return values.length === 0 ? Number.NaN : median(values);
+}
+
+/** This function gives the sum of a list. */
+function sum(values: readonly number[]): number {
+  return values.reduce((total, value) => total + value, 0);
+}
+
+/** This function gives the lines of a Markdown table. */
+function markdown(rows: readonly (readonly string[])[]): string {
+  const line = (cells: readonly string[]): string => `| ${cells.map((each) => each.replaceAll("|", "/")).join(" | ")} |`;
+  const [head = [], ...rest] = rows;
+  return [line(head), line(head.map(() => "---")), ...rest.map(line)].join("\n");
+}
+
+/** This function gives the Markdown table of the values of a rung, one row for each arm. */
+export function valueTable(record: CompareRecord): string {
   const head = [
     "Arm",
-    "Events",
     "Build",
     "Write p50",
     "Write p95",
+    "Write errors",
     "Starts/write",
     "Writer RSS",
     "Server RSS",
@@ -235,26 +360,66 @@ export function compareTable(records: readonly CompareRecord[]): string {
     "Stale locks",
     "Write after crash",
   ];
-  const rows = records.map((r) => [
-    r.arm,
-    r.events.toLocaleString("en-US"),
-    cell(r.buildMs / 1000, " s"),
-    cell(r.sequential.p50, " ms"),
-    cell(r.sequential.p95, " ms"),
-    String(r.sequential.startsPerWrite),
-    mb(r.sequential.writerRss),
-    mb(r.sequential.serverRss),
-    String(r.concurrent.writers),
-    cell(r.concurrent.perSecond),
-    `${String(r.concurrent.errors)} of ${String(r.concurrent.writes)}`,
-    cell(r.history.p50, " ms"),
-    cell(r.backup.ms / 1000, " s"),
-    mb(r.backup.bytes),
-    cell(r.backup.restoreMs / 1000, " s"),
-    `${String(r.crash.lost)} of ${String(r.crash.acknowledged)} (${r.crash.stopped})`,
-    r.crash.staleLocks.length === 0 ? "none" : r.crash.staleLocks.join(", "),
-    r.crash.writeAfter ? `yes, ${cell(r.crash.recoveryMs / 1000, " s")}` : `no: ${r.crash.writeAfterError.slice(0, 80)}`,
+  const rows = record.arms.map(({ arm, buildMs, serverRss, crash }) => {
+    const write = childrenOf(record, arm, "write");
+    const concurrent = childrenOf(record, arm, "concurrent");
+    const history = childrenOf(record, arm, "history");
+    const backup = childrenOf(record, arm, "backup");
+    const latency = latencyOf(write.facts.flatMap((each) => each.samples));
+    const attempts = latency.count + sum(write.facts.map((each) => each.errors));
+    const rss = mid(write.facts.map((each) => each.rss));
+    const bytes = mid(backup.facts.map((each) => each.bytes));
+    return [
+      arm,
+      cell(buildMs / 1000, " s"),
+      cell(latency.p50, " ms"),
+      cell(latency.p95, " ms"),
+      `${String(attempts - latency.count)} of ${String(attempts)}`,
+      latency.count === 0 ? "-" : String(Math.round((sum(write.facts.map((each) => each.starts)) / latency.count) * 10) / 10),
+      mb(Number.isFinite(rss) ? rss : null),
+      mb(serverRss),
+      String(concurrent.facts[0]?.writers ?? "-"),
+      cell(1000 / mid(concurrent.ms)),
+      `${String(sum(concurrent.facts.map((each) => each.errors)))} of ${String(sum(concurrent.facts.map((each) => each.writes)))}`,
+      cell(mid(history.ms), " ms"),
+      cell(mid(backup.facts.map((each) => each.backupMs)) / 1000, " s"),
+      mb(Number.isFinite(bytes) ? bytes : null),
+      cell(mid(backup.facts.map((each) => each.restoreMs)) / 1000, " s"),
+      `${String(crash.lost)} of ${String(crash.acknowledged)} (${crash.stopped})`,
+      crash.staleLocks.length === 0 ? "none" : crash.staleLocks.join(", "),
+      crash.writeAfter ? `yes, ${cell((crash.recoveryMs ?? Number.NaN) / 1000, " s")}` : `no: ${crash.writeAfterError.slice(0, 80)}`,
+    ];
+  });
+  return markdown([head, ...rows]);
+}
+
+/** This function gives the Markdown table of the ratios of a rung: one row for each case, one column for each arm. */
+export function ratioTable(record: CompareRecord): string {
+  const columns = [...record.arms.map((each) => each.arm).filter((arm) => arm !== record.base), record.base];
+  const head = ["Time of one operation", ...columns.map((arm) => (arm === record.base ? `${arm} / ${arm} (A/A)` : `${arm} / ${record.base}`))];
+  const rows = CASES.map((name) => [
+    CASE_TEXT[name],
+    ...columns.map((arm) => {
+      const found = record.ratios.find((each) => each.arm === arm && each.case === name);
+      return found === undefined ? "-" : `${cell(found.ratio)} [${cell(found.low)}, ${cell(found.high)}]`;
+    }),
   ]);
-  const line = (cells: readonly string[]): string => `| ${cells.map((each) => each.replaceAll("|", "/")).join(" | ")} |`;
-  return [line(head), line(head.map(() => "---")), ...rows.map(line)].join("\n");
+  return markdown([head, ...rows]);
+}
+
+/** This function gives the Markdown report of a rung: the runner, the values, the ratios and the skipped cases. */
+export function compareReport(record: CompareRecord): string {
+  return [
+    `### The store comparison with ${record.events.toLocaleString("en-US")} events on ${record.runner}`,
+    "",
+    `${record.platform}, ${record.cpu}, Node.js ${record.node}. Each case has ${String(record.rounds)} rounds, with a fresh process for each arm.`,
+    "",
+    valueTable(record),
+    "",
+    "Each ratio is a median over the rounds, with its interval at the level 0.95.",
+    "",
+    ratioTable(record),
+    ...record.skipped.map((skip) => `\nThe case ${skip.case} has no result: the arm ${skip.arm} gave the reason "${skip.reason}".`),
+    "",
+  ].join("\n");
 }

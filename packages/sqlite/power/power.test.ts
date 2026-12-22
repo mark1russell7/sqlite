@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DISK_RECORD_FORMAT, DISK_SUBJECT, type DiskLab, type DiskSubject, diskRecordProblems, openDiskLab, runDiskFault } from "@mark1russell7/harness";
 import type { DiskFault, StopTrigger } from "@mark1russell7/rigor-chaos";
@@ -28,6 +28,8 @@ const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
 const SUBJECT_FILES = fileURLToPath(new URL("./subject", import.meta.url));
 /** The one module of a package that the subject imports. Its file imports only modules of Node.js. */
 const STOP_POINT = "@mark1russell7/rigor-testkit/stop-point";
+/** The one package that the source imports. The build copies its code into the package, and the folder of the subject holds its files. */
+const VERSION_ORDER = "@mark1russell7/package-id";
 // Node.js 22 strips the types of TypeScript only with this flag
 const NODE_FLAGS = Number(process.versions.node.split(".")[0]) >= 23 ? [] : ["--experimental-strip-types"];
 const NODE = [...NODE_FLAGS, "--disable-warning=ExperimentalWarning"];
@@ -93,32 +95,47 @@ function importsOf(text: string): string[] {
 /**
  * This function builds the folder of the subject: the modules of `src` but the tests, the conformance suite (it
  * imports `fast-check`) and the entry `otel.ts` (it imports `@opentelemetry/api`). Then it adds the files of `subject`
- * and a `node_modules` folder with only the file of the stop point. It throws when a module imports a package that the
- * folder does not hold, because the container has no packages.
+ * and a `node_modules` folder with only the file of the stop point and the entry of the version order. It throws when a
+ * module imports a package that the folder does not hold, because the container has no packages.
  */
 function subjectFolder(): string {
   const folder = mkdtempSync(join(tmpdir(), "sqlite-power-"));
   writeFileSync(join(folder, "package.json"), `${JSON.stringify({ private: true, type: "module" })}\n`);
-  /** A copy of the folder keeps each relative import of the source. The copy of the stop point is one file only. */
+  /** A copy of the folder keeps each relative import of the source. */
   const copy = (from: string, to: string, allowed: (name: string) => boolean): void => {
     const foreign = importsOf(readFileSync(from, "utf8")).filter((name) => !allowed(name));
     if (foreign.length > 0) throw new Error(`The module ${from} imports ${foreign.join(", ")}, and the folder of the subject does not hold it.`);
     copyFileSync(from, to);
   };
   const relative = (name: string): boolean => name.startsWith(".");
+  const resolve = createRequire(import.meta.url).resolve;
+  /** This function adds one entry of a package: its file, the files that it imports with a relative path, and a manifest. */
+  const addEntry = (specifier: string): void => {
+    const [scope = "", name = "", ...rest] = specifier.split("/");
+    const to = join(folder, "node_modules", scope, name);
+    mkdirSync(to, { recursive: true });
+    const files = [resolve(specifier)];
+    for (const file of files) {
+      copy(file, join(to, basename(file)), relative);
+      for (const each of importsOf(readFileSync(file, "utf8"))) {
+        const next = join(dirname(file), each);
+        if (dirname(next) !== dirname(file)) throw new Error(`The file ${file} imports ${each}, which is in a different folder.`);
+        if (!files.includes(next)) files.push(next);
+      }
+    }
+    const entry = `./${basename(files[0] as string)}`;
+    writeFileSync(join(to, "package.json"), `${JSON.stringify({ name: `${scope}/${name}`, private: true, type: "module", exports: { [[".", ...rest].join("/")]: entry } })}\n`);
+  };
   mkdirSync(join(folder, "src"));
   for (const name of readdirSync(join(PACKAGE, "src"))) {
-    if (name.endsWith(".ts") && !name.endsWith(".test.ts") && name !== "conformance.ts" && name !== "otel.ts") copy(join(PACKAGE, "src", name), join(folder, "src", name), relative);
+    if (name.endsWith(".ts") && !name.endsWith(".test.ts") && name !== "conformance.ts" && name !== "otel.ts") copy(join(PACKAGE, "src", name), join(folder, "src", name), (each) => relative(each) || each === VERSION_ORDER);
   }
   mkdirSync(join(folder, "power", "subject"), { recursive: true });
   for (const name of readdirSync(SUBJECT_FILES)) {
     copy(join(SUBJECT_FILES, name), join(folder, "power", "subject", name), (each) => relative(each) || each === STOP_POINT);
   }
-  const testkit = join(folder, "node_modules", "@mark1russell7", "rigor-testkit");
-  mkdirSync(testkit, { recursive: true });
-  const manifest = { name: "@mark1russell7/rigor-testkit", private: true, type: "module", exports: { "./stop-point": "./stop-point.js" } };
-  writeFileSync(join(testkit, "package.json"), `${JSON.stringify(manifest)}\n`);
-  copy(createRequire(import.meta.url).resolve(STOP_POINT), join(testkit, "stop-point.js"), () => false);
+  addEntry(STOP_POINT);
+  addEntry(VERSION_ORDER);
   return folder;
 }
 
@@ -137,7 +154,7 @@ describe("the subject of the power-cut test, on this computer", () => {
   const node = (script: string, cwd: string, env: Readonly<Record<string, string>>): string =>
     execFileSync(process.execPath, [...NODE, join(subject, "power", "subject", script)], { cwd, env: { ...process.env, ...env }, encoding: "utf8" });
 
-  it("writes each transaction and reads it back, with no package but the stop point", () => {
+  it("writes each transaction and reads it back, with only the packages of its folder", () => {
     // The second writer makes each fourth commit in a synced transaction, on a log that takes a savepoint of it
     for (const settings of [{ checkpointEvery: 4 }, { syncEvery: 4 }]) {
       const work = mkdtempSync(join(tmpdir(), "sqlite-power-work-"));

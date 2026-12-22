@@ -158,6 +158,11 @@ describe("the checkpoint mode NOOP", () => {
     expect([NOOP_CHECKPOINT_SQLITE, "3.51.1", "3.53.4", "3.100.0", "4.0.0"].map((version) => hasNoopCheckpoint(sqliteOf(version)))).toEqual([true, true, true, true, true]);
   });
 
+  it("compares each number of a version, and takes no mode from a text that is not a version", () => {
+    expect(["3.51", "3.51.0.1", "3.51.00"].map((version) => hasNoopCheckpoint(sqliteOf(version)))).toEqual([true, true, true]);
+    expect(["3.51.0-beta", "4.x", "", "new"].map((version) => hasNoopCheckpoint(sqliteOf(version)))).toEqual([false, false, false, false]);
+  });
+
   it("refuses NOOP on an older SQLite, because that SQLite copies the log for it", () => {
     expect(() => checkpoint(sqliteOf("3.50.4"), "NOOP")).toThrow(NOOP_CHECKPOINT_SQLITE);
   });

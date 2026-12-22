@@ -15,5 +15,9 @@ export default defineConfig({
   dts: true,
   // One output file for each source file: with `sideEffects: false`, a bundler drops each file that a user does not import.
   unbundle: true,
+  // The build copies the version order of package-id into build/inlined/, so the package keeps no dependency at run time.
+  // The bundler drops the rest of package-id. The option names each package that the build copies: a new one fails.
+  deps: { onlyBundle: ["@mark1russell7/package-id"] },
+  outputOptions: { entryFileNames: ({ name }) => (name.includes("node_modules") ? `inlined/${name.replace(/^.*node_modules\/(?:@[^/]+\/)?([^/]+)\/.*$/, "$1")}.js` : "[name].js") },
   publint: true,
 });
