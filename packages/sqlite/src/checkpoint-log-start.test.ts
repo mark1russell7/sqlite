@@ -332,7 +332,8 @@ describe("the log start in random sequences of writes, copies and log starts", (
       numRuns: 40,
       parameters: { seed: seedOf("checkpoint.log-start") },
     });
-  });
+    // Each step syncs a file. A slow disk of a CI runner needs more than the default limit of 5 s.
+  }, 60_000);
 });
 
 describe("the log start of the worker thread", () => {

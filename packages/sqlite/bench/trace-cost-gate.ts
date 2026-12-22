@@ -270,6 +270,11 @@ export function sdkMargins(text: string | undefined): Readonly<Record<string, nu
   );
 }
 
+/** This function gives the cost of each step in one text, for a notice of the run: the ratio and the nanoseconds. */
+export function sdkCostText(costs: readonly SdkCost[]): string {
+  return costs.map((item) => `${item.from} to ${item.to} (${item.case}) ${item.ratio.toFixed(4)}, ${item.nanoseconds.toFixed(0)} ns`).join("; ");
+}
+
 /** The read of the cost with an SDK over the jobs. */
 export interface SdkRead {
   /** The limit of each case that the jobs give, as a ratio: the worst job plus the spread. It is empty with fewer than 5 jobs. */

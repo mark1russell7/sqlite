@@ -10,6 +10,7 @@ import {
   SDK_CLAIM_CASES,
   SDK_STEPS,
   sdkCost,
+  sdkCostText,
   sdkMargins,
   sdkRead,
   TRACE_CASES,
@@ -159,6 +160,7 @@ describe("sdkCost", () => {
       { from: "none", to: "trace", case: "all", ratio: 1.2, nanoseconds: 2000, rounds: 1 },
       { from: "check", to: "span", case: "get", ratio: 1.1, nanoseconds: 200, rounds: 1 },
     ]);
+    expect(sdkCostText(sdkCost(records.slice(3, 5)))).toBe("none to trace (all) 1.2000, 2000 ns; check to span (get) 1.1000, 200 ns");
   });
 });
 

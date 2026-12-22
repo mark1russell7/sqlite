@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { writeGateLine } from "@mark1russell7/rigor-bench";
 import { benchEnv } from "@mark1russell7/rigor-bench/fresh";
-import { SDK_STEPS, sdkCost, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine } from "./trace-cost-gate.ts";
+import { SDK_STEPS, sdkCost, sdkCostText, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine } from "./trace-cost-gate.ts";
 
 const CHILD = fileURLToPath(new URL("./trace-cost-child.ts", import.meta.url));
 const run = promisify(execFile);
@@ -88,6 +88,8 @@ function sdkVerdict(lines: readonly unknown[], summary: string | undefined): voi
   }
   const read = sdkRead(lines, sdkMargins(process.env["TRACE_SDK_LIMITS"]));
   line(JSON.stringify({ record: "sdk run limit", derived: read.derived }));
+  // A person reads the notice on the page of the run. A script reads it with one GraphQL request, with no log.
+  line(`::notice title=sqlite span cost with an SDK::${sdkCostText(costs)}. The run limits of the jobs: ${JSON.stringify(read.derived)}.`);
   if (summary !== undefined) appendFileSync(summary, `The cost of a span with an SDK, by its steps:\n\n${rows.join("\n")}\n\nThe run limits of the jobs: ${JSON.stringify(read.derived)}.\n\n`);
   if (read.gate === undefined) {
     line("gate with an SDK: no limits, so the read only reports.");
