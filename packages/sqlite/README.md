@@ -318,7 +318,7 @@ const [outcome] = await worker.round();
 ```
 
 - The promise of `pause` resolves when no round runs. A round in progress ends first. Each pause needs one `resume`.
-- `round` does one round on request, also in a pause. It gives the outcome of each file with a WAL file: `copied` with the counts of the log, or `fault` with its message.
+- `round` does one round on request, also in a pause. It gives the outcome of each file with a WAL file. The outcome is `copied` with the counts of the log, or `fault` with its message and its result code.
 - After the stop or the end of the worker, `pause`, `round` and `startLog` reject.
 
 After a full copy, the next write starts the log again at its first page. SQLite syncs the new header of the log on the thread of that write. On a slow disk, that sync holds the event loop. `startLog` does that write on the connection of the worker:
@@ -334,7 +334,13 @@ const [start] = await worker.startLog();
 - `held`: a read transaction of a different connection held a part of the log. The write added one page and did not start the log.
 - `busy`: a different connection held a lock. The worker does not wait for a lock, and it did not write.
 - `pending`: the log has pages that the copy did not take. The worker did not write.
-- `checkpointTelemetry()` of `@mark1russell7/sqlite/otel` gives the option `telemetry`. Each `round` and each `startLog` then gets a span, a duration metric and a log record.
+
+The option `telemetry` gives each `pause`, each `round` and each `startLog` a span, a duration metric and a log record. `checkpointTelemetry()` of `@mark1russell7/sqlite/otel` makes it:
+
+- The span of a request is a child of the active span at the call. The time of a pause is the wait for the end of the round in progress.
+- Each file of a round or a log start gets a child span with the times of the worker thread. Thus the work of the thread is in the trace of the caller.
+- A fault of one file makes the request fail. The span then has the status ERROR, the log record is an error record, and `error.type` is the kind of the fault, for example `io`.
+- No span, metric or log record holds a path, the name of a file or the message of a fault.
 
 ## The clear of a database
 

@@ -371,6 +371,7 @@ describe("the log start of the worker thread", () => {
       }
       expect(busy.map((one) => one.kind)).toEqual(["busy"]);
       expect(ended.map((one) => [one.kind, one.outcomes.map((each) => each.kind), one.error])).toEqual([
+        ["pause", [], undefined],
         ["round", ["copied"], undefined],
         ["start-log", ["started"], undefined],
         ["round", ["copied"], undefined],

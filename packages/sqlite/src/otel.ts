@@ -1,8 +1,9 @@
 /**
  * The spans of a connection on the API of OpenTelemetry: a CLIENT span for each statement and for each transaction.
  * Each prune and each redaction of a log gets an INTERNAL span and a log record. Each request to the worker of checkpoints
- * gets an INTERNAL span, a duration metric and a log record. The spans have the attributes of the database conventions. This entry is the only part of the package that imports `@opentelemetry/api` and
- * `@mark1russell7/otel-ts`.
+ * gets an INTERNAL span, a duration metric and a log record. Each file of the request gets a child span. The spans have
+ * the attributes of the database conventions. This entry is the only part of the package that imports
+ * `@opentelemetry/api` and `@mark1russell7/otel-ts`.
  *
  * @packageDocumentation
  */
@@ -230,6 +231,7 @@ export const CHECKPOINT_REQUEST_DURATION = "sqlite.checkpoint.request.duration";
 
 /** The kinds of outcomes of each kind of request, in a fixed order. Each kind gives one count attribute, also for 0. */
 const OUTCOME_KINDS: Readonly<Record<CheckpointRequestKind, readonly string[]>> = {
+  pause: [],
   round: ["copied", "fault"],
   "start-log": ["started", "held", "busy", "pending", "fault"],
 };
@@ -248,13 +250,19 @@ export interface CheckpointTelemetryOptions {
  * This function gives the telemetry of the requests to the worker of checkpoints, for the option `telemetry` of
  * `startCheckpointWorker`.
  *
- * - Each request gets an INTERNAL span, a child of the active span at the call. The name is `checkpoint round` or
- *   `checkpoint start-log`. The attributes are `db.system.name`, `db.operation.name`, the count of files
- *   `sqlite.checkpoint.files` and a count of each kind of outcome, for example `sqlite.checkpoint.busy`.
+ * - Each request gets an INTERNAL span, a child of the active span at the call. The name is `checkpoint pause`,
+ *   `checkpoint round` or `checkpoint start-log`. The attributes are `db.system.name` and `db.operation.name`. A round
+ *   and a log start also have the count of files `sqlite.checkpoint.files` and a count of each kind of outcome, for
+ *   example `sqlite.checkpoint.busy`. The time of a pause is the wait for the end of the round in progress.
+ * - Each file of a round or a log start gets a child span, for example `checkpoint round file`. Its times are the times
+ *   of the thread of the worker. The attribute `sqlite.checkpoint.outcome` is the kind of the outcome. No attribute
+ *   holds a path or the name of a file.
+ * - A request fails when the worker rejects it or when an outcome is a fault. The span then has the status ERROR, and
+ *   `error.type` is the kind of the fault of SQLite, for example `io`. With more than one fault, it is the first kind.
  * - Each request adds its time in seconds to the histogram `CHECKPOINT_REQUEST_DURATION`, with `db.system.name`,
- *   `db.operation.name` and `error.type` for a request that failed. No attribute holds a path.
+ *   `db.operation.name` and `error.type` for a request that failed.
  * - Each request emits one log record through `@mark1russell7/otel-ts/log` in the context of its span. The level is INFO,
- *   WARN when an outcome is a fault, and ERROR with the error record for a request that failed.
+ *   and ERROR with the error record for a request that failed.
  *
  * @param options - The tracer, the meter provider and the logger provider.
  */
@@ -276,22 +284,46 @@ export function checkpointTelemetry(options: CheckpointTelemetryOptions = {}): C
           if (ended) return;
           ended = true;
           const seconds = (performance.now() - from) / 1000;
-          const facts: Record<string, string | number | boolean> = { ...base, "sqlite.checkpoint.files": outcomes.length };
+          const facts: Record<string, string | number | boolean> = { ...base };
+          if (kind !== "pause") facts["sqlite.checkpoint.files"] = outcomes.length;
           for (const outcome of OUTCOME_KINDS[kind]) facts[`sqlite.checkpoint.${outcome}`] = outcomes.filter((one) => one.kind === outcome).length;
           span.setAttributes(facts);
-          context.with(trace.setSpan(parent, span), () => {
-            if (error !== undefined) {
-              fail(span, error);
-              log.error(`The request ${name} failed.`, error, facts);
-            } else if (Number(facts["sqlite.checkpoint.fault"]) > 0) log.warn(name, facts);
-            else log.info(name, facts);
+          const own = trace.setSpan(parent, span);
+          for (const outcome of outcomes) fileSpan(tracer, own, name, base, outcome);
+          const cause = error ?? outcomes.map(outcomeError).find((one) => one !== undefined);
+          context.with(own, () => {
+            if (cause === undefined) return log.info(name, facts);
+            fail(span, cause);
+            log.error(`The request ${name} failed.`, cause, facts);
           });
-          duration.record(seconds, error === undefined ? base : { ...base, "error.type": errorType(error) });
+          duration.record(seconds, cause === undefined ? base : { ...base, "error.type": errorType(cause) });
           span.end();
         },
       };
     },
   };
+}
+
+/**
+ * This function gives the error of an outcome that is a fault. The error has the result code of SQLite, so `sqliteFault`
+ * reads its kind. It does not have the message of the worker, because a message can hold a path.
+ */
+function outcomeError(outcome: CheckpointOutcome | LogStartOutcome): Error | undefined {
+  if (outcome.kind !== "fault") return undefined;
+  const error = new Error("The worker of checkpoints got a fault for a file.");
+  return outcome.errcode === undefined ? error : Object.assign(error, { code: "ERR_SQLITE_ERROR", errcode: outcome.errcode });
+}
+
+/** This function makes the span of the work of the worker on one file, from the times of the outcome. */
+function fileSpan(tracer: Tracer, parent: Context, name: string, base: Attributes, outcome: CheckpointOutcome | LogStartOutcome): void {
+  if (outcome.at === undefined) return;
+  const attributes: Attributes = { ...base, "sqlite.checkpoint.outcome": outcome.kind };
+  if ("log" in outcome) attributes["sqlite.checkpoint.log_pages"] = outcome.log;
+  if ("checkpointed" in outcome) attributes["sqlite.checkpoint.checkpointed_pages"] = outcome.checkpointed;
+  const span = tracer.startSpan(`${name} file`, { kind: SpanKind.INTERNAL, attributes, startTime: outcome.at }, parent);
+  const error = outcomeError(outcome);
+  if (error !== undefined) fail(span, error);
+  span.end(outcome.at + outcome.ms);
 }
 
 /** This function gives the `error.type` of an error: the kind of a fault of SQLite, or the name of the class of the error. */
