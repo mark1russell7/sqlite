@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      run: ${{ steps.paths.outputs.run }}
+      match: ${{ steps.paths.outputs.match }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,30 +61,30 @@ jobs:
         run: |
           # A manual run of this file and the weekly run always run the gate
           if [ "$EVENT" = schedule ] || { [ "$EVENT" = workflow_dispatch ] && [ "$WORKFLOW" = "Trace cost" ]; }; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "match=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$EVENT" != pull_request ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "match=false" >> "$GITHUB_OUTPUT"
             echo "A push or a release does not repeat the trace-cost gate. The pull request of the change ran it." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "match=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files="$(git diff --name-only "$BASE" "$GITHUB_SHA")"
           if echo "$files" | grep -qxE 'packages/sqlite/src/(trace|otel|database|node-sqlite|faults)\.ts|packages/sqlite/bench/trace-cost.*|packages/sqlite/package\.json|pnpm-lock\.yaml|\.github/workflows/trace-cost\.yml'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "match=true" >> "$GITHUB_OUTPUT"
           else
-            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "match=false" >> "$GITHUB_OUTPUT"
             echo "No file of the read path, the bench, the lock file or the workflow changed, so the trace-cost gate did not run." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   measure:
     name: Trace cost (job ${{ matrix.job }})
     needs: changes
-    if: ${{ needs.changes.outputs.run == 'true' }}
+    if: ${{ needs.changes.outputs.match == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -124,7 +124,7 @@ jobs:
 
   verdict:
     needs: [changes, measure]
-    if: ${{ !cancelled() && needs.changes.outputs.run == 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.match == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -148,3 +148,18 @@ jobs:
           # 1.0165 is the run limit of 5 jobs of 48 rounds in run 48941763541: the worst job 1.0114, the spread 0.0050.
           TRACE_MARGIN: "1.0165"
         run: node packages/sqlite/bench/trace-cost.ts verdict "$RUNNER_TEMP/trace-cost"
+
+  # The summary of the gate. The marker gate: speed tells the tools that read the gates of a repository that this check is a
+  # speed gate. ci.yml calls this workflow, so CI OK holds it.
+  trace-cost-ok:
+    name: Trace cost OK
+    if: ${{ !cancelled() }}
+    needs: [changes, measure, verdict]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: mark1russell7/template/.github/actions/gate-summary@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
+        with:
+          needs: ${{ toJSON(needs) }}
+          gate: speed
