@@ -17,6 +17,9 @@
  *
  * The times depend on the runner, so the comparison operates only in CI. The driver writes one record for each rung to
  * `<records>/compare-<n>.json`. The summary of the job gets the values, and each ratio with its interval.
+ *
+ * The ruleset of `main` asks for the check `Compare OK`, so a pull request that breaks the bench does not merge. No
+ * measured time fails the check. An error that stops the driver fails it, and a step that does not end fails it.
  */
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
