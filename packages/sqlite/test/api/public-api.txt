@@ -414,6 +414,7 @@ export type CheckpointOutcome = {
   readonly path: string;
   readonly file: string;
   readonly ms: number;
+  readonly at?: number;
   readonly busy: boolean;
   readonly log: number;
   readonly checkpointed: number;
@@ -422,7 +423,9 @@ export type CheckpointOutcome = {
   readonly path: string;
   readonly file: string;
   readonly ms: number;
+  readonly at?: number;
   readonly message: string;
+  readonly errcode?: number;
 };
 
 ### build/checkpoint-worker.d.ts#CheckpointPorts
@@ -431,11 +434,12 @@ export interface CheckpointPorts {
   exists(path: string): boolean;
   list(folder: string): readonly string[];
   now(): number;
+  at?(): number;
   note(note: CheckpointNote): void;
 }
 
 ### build/checkpoint-worker.d.ts#CheckpointRequestKind
-export type CheckpointRequestKind = "round" | "start-log";
+export type CheckpointRequestKind = "pause" | "round" | "start-log";
 
 ### build/checkpoint-worker.d.ts#CheckpointRequestTelemetry
 export interface CheckpointRequestTelemetry {
@@ -499,12 +503,15 @@ export type LogStartOutcome = (LogStart & {
   readonly path: string;
   readonly file: string;
   readonly ms: number;
+  readonly at?: number;
 }) | {
   readonly kind: "fault";
   readonly path: string;
   readonly file: string;
   readonly ms: number;
+  readonly at?: number;
   readonly message: string;
+  readonly errcode?: number;
 };
 
 ### build/checkpoint-worker.d.ts#SLOW_CHECKPOINT_MS

@@ -50,11 +50,12 @@ export type CheckpointNote =
 
 /**
  * The outcome of the checkpoint of one file in one round. The path is the path of the file in the data of the worker, with
- * `/` between the folders. The file is the name of the file, with no folder. The time `ms` is the time of the checkpoint.
+ * `/` between the folders. The file is the name of the file, with no folder. The time `ms` is the time of the checkpoint,
+ * and `at` is its start in milliseconds since the epoch. A worker with no port `at` leaves the start out.
  *
  * - `copied`: the checkpoint ended. `log` is the count of pages in the log, and `checkpointed` is the count of pages
  *   that are in the database file. When a different connection stopped the copy before its end, `busy` is true.
- * - `fault`: the checkpoint failed with the message.
+ * - `fault`: the checkpoint failed with the message. `errcode` is the extended result code when SQLite gave the error.
  */
 export type CheckpointOutcome =
   | {
@@ -62,11 +63,12 @@ export type CheckpointOutcome =
       readonly path: string;
       readonly file: string;
       readonly ms: number;
+      readonly at?: number;
       readonly busy: boolean;
       readonly log: number;
       readonly checkpointed: number;
     }
-  | { readonly kind: "fault"; readonly path: string; readonly file: string; readonly ms: number; readonly message: string };
+  | { readonly kind: "fault"; readonly path: string; readonly file: string; readonly ms: number; readonly at?: number; readonly message: string; readonly errcode?: number };
 
 /**
  * The result of a log start on one connection. The counts come from the passive checkpoint before the write.
@@ -86,12 +88,12 @@ export type LogStart =
   | { readonly kind: "pending"; readonly log: number; readonly checkpointed: number };
 
 /**
- * The outcome of the log start of one file. The path, the file and the time `ms` are as in `CheckpointOutcome`. A `fault`
- * is a log start that failed with the message.
+ * The outcome of the log start of one file. The path, the file, the time `ms` and the start `at` are as in
+ * `CheckpointOutcome`. A `fault` is a log start that failed with the message.
  */
 export type LogStartOutcome =
-  | (LogStart & { readonly path: string; readonly file: string; readonly ms: number })
-  | { readonly kind: "fault"; readonly path: string; readonly file: string; readonly ms: number; readonly message: string };
+  | (LogStart & { readonly path: string; readonly file: string; readonly ms: number; readonly at?: number })
+  | { readonly kind: "fault"; readonly path: string; readonly file: string; readonly ms: number; readonly at?: number; readonly message: string; readonly errcode?: number };
 
 /** A request to the worker: a pause of the timer rounds, the end of the pause, a round on request, or a log start. */
 export type CheckpointRequest =
@@ -123,6 +125,8 @@ export interface CheckpointPorts {
   exists(path: string): boolean;
   list(folder: string): readonly string[];
   now(): number;
+  /** This optional function gives the time in milliseconds since the epoch, for the start of each outcome. */
+  at?(): number;
   note(note: CheckpointNote): void;
 }
 
@@ -163,6 +167,7 @@ export function checkpointFiles(data: CheckpointData, ports: Pick<CheckpointPort
 export function checkpointRound(data: CheckpointData, ports: CheckpointPorts, state: CheckpointState): CheckpointOutcome[] {
   const outcomes: CheckpointOutcome[] = [];
   for (const { path, file } of checkpointFiles(data, ports)) {
+    const start = ports.at === undefined ? {} : { at: ports.at() };
     const from = ports.now();
     let result: Checkpointed;
     try {
@@ -171,7 +176,8 @@ export function checkpointRound(data: CheckpointData, ports: CheckpointPorts, st
       const message = error instanceof Error ? error.message : String(error);
       if (state.faults.get(path) !== message) ports.note({ kind: "fault", file, message });
       state.faults.set(path, message);
-      outcomes.push({ kind: "fault", path, file, ms: ports.now() - from, message });
+      const code = typeof error === "object" && error !== null ? (error as { errcode?: unknown }).errcode : undefined;
+      outcomes.push({ kind: "fault", path, file, ms: ports.now() - from, ...start, message, ...(typeof code === "number" ? { errcode: code } : {}) });
       continue;
     }
     state.faults.delete(path);
@@ -181,7 +187,7 @@ export function checkpointRound(data: CheckpointData, ports: CheckpointPorts, st
       if (!state.behind.has(path)) ports.note({ kind: "behind", file, pages: result.log, checkpointed: result.checkpointed });
       state.behind.add(path);
     } else if (state.behind.delete(path)) ports.note({ kind: "caught-up", file, pages: result.log });
-    outcomes.push({ kind: "copied", path, file, ms, busy: result.busy, log: result.log, checkpointed: result.checkpointed });
+    outcomes.push({ kind: "copied", path, file, ms, ...start, busy: result.busy, log: result.log, checkpointed: result.checkpointed });
   }
   return outcomes;
 }
@@ -273,15 +279,18 @@ export function passiveLogStart(Open: OpenConnection, path: string, salt: (path:
  *
  * The worker has the text of this function. Thus the function uses only its arguments and `checkpointFiles`.
  */
-export function logStartRound(data: CheckpointData, ports: Pick<CheckpointWorkerPorts, "exists" | "list" | "now" | "startLog">): LogStartOutcome[] {
+export function logStartRound(data: CheckpointData, ports: Pick<CheckpointWorkerPorts, "at" | "exists" | "list" | "now" | "startLog">): LogStartOutcome[] {
   const outcomes: LogStartOutcome[] = [];
   for (const { path, file } of checkpointFiles(data, ports)) {
+    const start = ports.at === undefined ? {} : { at: ports.at() };
     const from = ports.now();
     try {
       const result = ports.startLog(path);
-      outcomes.push({ ...result, path, file, ms: ports.now() - from });
+      outcomes.push({ ...result, path, file, ms: ports.now() - from, ...start });
     } catch (error) {
-      outcomes.push({ kind: "fault", path, file, ms: ports.now() - from, message: error instanceof Error ? error.message : String(error) });
+      const message = error instanceof Error ? error.message : String(error);
+      const code = typeof error === "object" && error !== null ? (error as { errcode?: unknown }).errcode : undefined;
+      outcomes.push({ kind: "fault", path, file, ms: ports.now() - from, ...start, message, ...(typeof code === "number" ? { errcode: code } : {}) });
     }
   }
   return outcomes;
@@ -364,6 +373,7 @@ export function checkpointSource(): string {
     "  exists: (path) => existsSync(path),",
     "  list: (folder) => readdirSync(folder),",
     "  now: () => performance.now(),",
+    "  at: () => Date.now(),",
     "  note: (note) => parentPort.postMessage(note),",
     '  ready: () => parentPort.postMessage({ kind: "ready" }),',
     '  listen: (receive) => parentPort.on("message", receive),',
@@ -374,18 +384,24 @@ export function checkpointSource(): string {
   ].join("\n");
 }
 
-/** The kinds of the requests of the caller that get telemetry: a round on request and a log start. */
-export type CheckpointRequestKind = "round" | "start-log";
+/** The kinds of the requests of the caller that get telemetry: a pause, a round on request and a log start. */
+export type CheckpointRequestKind = "pause" | "round" | "start-log";
 
 /** The telemetry of one request of the caller. The worker ends it one time. */
 export interface CheckpointRequestTelemetry {
-  /** This function ends the telemetry with the outcomes of the request, or with the error of a request that failed. */
+  /**
+   * This function ends the telemetry with the outcomes of the request, or with the error of a request that failed. A
+   * pause has no outcome of a file.
+   */
   end(outcomes: readonly (CheckpointOutcome | LogStartOutcome)[], error?: unknown): void;
 }
 
 /**
  * The telemetry of the requests of the caller. This module has no import of OpenTelemetry. The function `checkpointTelemetry`
- * of the entry `@mark1russell7/sqlite/otel` gives one with a span, a duration metric and a log record.
+ * of the entry `@mark1russell7/sqlite/otel` gives one with spans, a duration metric and a log record.
+ *
+ * The thread of the worker has no SDK, so it makes no span. The outcome of each file has its start and its time. The
+ * telemetry makes the span of the work on that file from them, in the span of the request.
  */
 export interface CheckpointTelemetry {
   /** This function starts the telemetry of one request, in the context of the caller. */
@@ -410,7 +426,7 @@ export interface CheckpointWorkerOptions {
   readonly onNote: (note: CheckpointNote) => void;
   /** This function gets the end of a worker that `stop()` did not end: its fault, or `undefined` for an exit. */
   readonly onEnd?: ((error: unknown) => void) | undefined;
-  /** This value gives telemetry to each `round` and each `startLog`. The default is no telemetry. */
+  /** This value gives telemetry to each `pause`, each `round` and each `startLog`. The default is no telemetry. */
   readonly telemetry?: CheckpointTelemetry | undefined;
 }
 
@@ -555,11 +571,14 @@ export function startCheckpointWorker(options: CheckpointWorkerOptions): Checkpo
       return stopping;
     },
     pause: () => {
-      // After a stop, the thread can still run for a moment. An earlier pause then gives no hold to a new caller.
-      if (stopping !== undefined) return Promise.reject(ended ?? new Error("The worker of checkpoints ended: the caller stopped it."));
-      pauses += 1;
-      pausing ??= ask((id) => ({ kind: "pause", id })).then(() => undefined);
-      return pausing;
+      const hold = (): Promise<void> => {
+        // After a stop, the thread can still run for a moment. An earlier pause then gives no hold to a new caller.
+        if (stopping !== undefined) return Promise.reject(ended ?? new Error("The worker of checkpoints ended: the caller stopped it."));
+        pauses += 1;
+        pausing ??= ask((id) => ({ kind: "pause", id })).then(() => undefined);
+        return pausing;
+      };
+      return observed("pause", () => hold().then(() => [])).then(() => undefined);
     },
     resume: () => {
       if (pauses === 0) return;

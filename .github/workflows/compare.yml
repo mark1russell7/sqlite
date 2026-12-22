@@ -25,8 +25,8 @@ on:
       os:
         description: The image of the runners.
         default: windows-2025
-  # Each pull request starts the workflow, thus the ruleset can ask for "Compare OK". The job changes skips the run of a
-  # pull request that does not change the bench.
+  # The ruleset of main asks for the check "Compare OK", thus each pull request starts the workflow. The job changes skips
+  # the run of a pull request that does not change the bench.
   pull_request:
 
 permissions:

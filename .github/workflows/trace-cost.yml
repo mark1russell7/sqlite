@@ -8,6 +8,9 @@
 # notSlowerVerdict of rigor-bench against TRACE_MARGIN. Time on a shared computer tells nothing, so the gate runs in CI
 # only.
 #
+# The same jobs measure a statement with an SDK, step by step: the call, the check, the span, its attributes and the part
+# of this package. The verdict holds the whole span and the part of this package to TRACE_SDK_LIMITS.
+#
 # ci.yml calls this workflow, so the check CI OK of the ruleset needs it. The job changes examines the changed files of a
 # pull request. The gate runs only when the read path, the bench, the lock file or this file changed. A push or a
 # release does not repeat it. The schedule runs it on main each week, because a new Node.js can change the cost.
@@ -147,6 +150,14 @@ jobs:
           # TRACE_MARGIN: the read then prints the margin of the jobs (the worst log ratio plus the spread of the jobs).
           # 1.0165 is the run limit of 5 jobs of 48 rounds in run 48941763541: the worst job 1.0114, the spread 0.0050.
           TRACE_MARGIN: "1.0165"
+          # The limits of a statement with an SDK, as ratios of times. "span" is the statement with its span over the
+          # statement with no trace. It follows the processor of the runner, so its limit comes from the worst job of
+          # each of 14 runs: the worst get 2.005 gives 2.352, the worst all 1.512 gives 1.660. "own" is the part of this
+          # package over the same calls of the SDK with no package. Its limit comes from the 5 jobs of run 51058532645:
+          # the worst get 1.056 gives 1.107, the worst all 1.032 gives 1.070. Each value is rounded up. The limit of "own
+          # all" is 1.12, not 1.08: in 400 resamples of these jobs, 12 rounds could not decide 19 % of the reads at 1.08
+          # and 1 % at 1.12. To set the limits again, empty TRACE_SDK_LIMITS and read the notice of the run.
+          TRACE_SDK_LIMITS: '{"span get":2.36,"span all":1.66,"own get":1.11,"own all":1.12}'
         run: node packages/sqlite/bench/trace-cost.ts verdict "$RUNNER_TEMP/trace-cost"
 
   # The summary of the gate. The marker gate: speed tells the tools that read the gates of a repository that this check is a

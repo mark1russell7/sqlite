@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StatementSync } from "node:sqlite";
 import { captureTelemetry } from "@mark1russell7/rigor-testkit/otel";
-import { context, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import { context, SpanKind, SpanStatusCode, trace, type Tracer } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "./database.ts";
 import { sqliteTrace } from "./otel.ts";
 import { transaction } from "./transaction.ts";
@@ -141,6 +141,34 @@ describe("sqliteTrace", () => {
     for (const span of spans) expect(span.attributes["db.namespace"]).toBe("store");
     expect(() => sqliteTrace({ namespace: "" })).toThrow(RangeError);
     db.close();
+  });
+
+  it("asks for the active context one time for each statement, and gives it to the span as its parent", async () => {
+    const manager = new AsyncLocalStorageContextManager().enable();
+    const active = vi.spyOn(manager, "active");
+    context.disable();
+    context.setGlobalContextManager(manager);
+    // the count stops at the start of the span: the exporter of the test asks for the context at the end of a span
+    let asked = 0;
+    const counted: Tracer = {
+      startSpan(name, options, parent) {
+        const span = tracer.startSpan(name, options, parent);
+        asked = active.mock.calls.length;
+        return span;
+      },
+      startActiveSpan: tracer.startActiveSpan.bind(tracer),
+    };
+    const db = openDatabase(":memory:", { trace: sqliteTrace({ tracer: counted }) });
+    const select = db.prepare("SELECT 1 AS one");
+    tracer.startActiveSpan("request", (request) => {
+      active.mockClear();
+      select.get();
+      request.end();
+    });
+    db.close();
+    const spans = await capture.spans();
+    expect(parentOf(byName(spans, "SELECT")[0])).toBe(byName(spans, "request")[0]?.spanContext().spanId);
+    expect(asked).toBe(1);
   });
 
   it("makes no span with no SDK, and the statements still give their rows", () => {
