@@ -749,6 +749,34 @@ db.close();
 - `iterate` gives an array, as in `wasmConnection`. `close` closes the database.
 - The tests of the package run one suite of the portable entry on `node:sqlite`, SQLite in WebAssembly and sql.js.
 
+## Tables as data
+
+Some data live in git as JSON files, with one list of flat rows for each table. The entry `@mark1russell7/sqlite/tables` has the schema of such tables as data. It imports no module, so it operates in a browser too.
+
+```ts
+import { tableProblems, tableSql, tableText, type TableSpecs } from "@mark1russell7/sqlite/tables";
+
+const specs = {
+  packages: { key: ["name"], required: { name: "text", kind: ["client", "server"] } },
+  usage: {
+    key: ["package", "day"],
+    required: { package: "text", day: "day", value: "count" },
+    references: { package: { table: "packages", field: "name" } },
+  },
+} satisfies TableSpecs;
+
+const problems = tableProblems(specs, { packages, usage }); // [] for valid tables
+const text = tableText(specs.usage, usage); // the rows in the order of the key
+db.exec(tableSql(specs)); // STRICT tables with the same rules
+```
+
+- The kinds of a field are `text`, `value`, `url`, `day`, `time`, `count`, `order` and a list of permitted texts.
+- `tableProblems` gives one text for each problem. It checks the fields and the keys first, and then the references.
+- A reference names a field that is the full key of its table, or one of its `unique` fields.
+- `tableSql` gives the same rules as checks of SQLite. A property test puts the same rows into both.
+- SQLite checks a reference at the end of the transaction, and only with `PRAGMA foreign_keys = ON`. `node:sqlite` sets it by default.
+- One rule differs: SQLite changes a number in a text column to its text, and `tableProblems` refuses it.
+
 ## The experimental warning
 
 Node.js 22 writes "SQLite is an experimental feature" to the standard error at the first load of `node:sqlite`. The entry `@mark1russell7/sqlite/warning` removes only that warning. The entry does not import `node:sqlite`.

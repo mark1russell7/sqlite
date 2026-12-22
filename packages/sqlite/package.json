@@ -39,6 +39,7 @@
     "./warning": "./src/warning.ts",
     "./portable": "./src/portable.ts",
     "./otel": "./src/otel.ts",
+    "./tables": "./src/tables.ts",
     "./package.json": "./package.json"
   },
   "files": [
@@ -68,6 +69,11 @@
         "types": "./build/otel.d.ts",
         "import": "./build/otel.js",
         "default": "./build/otel.js"
+      },
+      "./tables": {
+        "types": "./build/tables.d.ts",
+        "import": "./build/tables.js",
+        "default": "./build/tables.js"
       },
       "./package.json": "./package.json"
     }
