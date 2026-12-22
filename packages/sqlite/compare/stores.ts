@@ -1,6 +1,6 @@
 /**
- * The arms of the store comparison. Each arm has a writer for the child `writer.ts` and the operations of the driver
- * `run.ts`: the build of a log, the history of one record, the backup and its restore, the check of the acknowledged
+ * The arms of the store comparison. Each arm has a writer, and the operations of the driver `run.ts` and its
+ * children: the build of a log, the history of one record, the backup and its restore, the check of the acknowledged
  * writes after a stop, and the lock files that a stop leaves.
  */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
@@ -9,7 +9,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { MongoClient } from "mongodb";
 import { checkIntegrity, checkpoint, openDatabase, openEventLog, snapshot } from "../src/index.ts";
-import { type Arm, buildEvent, type ChangeEvent, parseChangeEvent, recordPath } from "./shared.ts";
+import { type Arm, type BackupFacts, buildEvent, type ChangeEvent, parseChangeEvent, recordPath } from "./shared.ts";
 
 /** The places of one arm at one rung. */
 export interface Place {
@@ -30,19 +30,11 @@ export interface Writer {
   close(): Promise<void>;
 }
 
-/** The result of the backup and the restore of one arm. */
-export interface BackupFacts {
-  readonly ms: number;
-  readonly bytes: number;
-  readonly restoreMs: number;
-  readonly restoredEvents: number;
-}
-
 /** The operations of the driver on one arm. */
 export interface ArmOps {
   /** This function writes the log of `events` events, and gives the version of the store. */
   build(): Promise<string>;
-  /** This function gives the count of events of each key, in the order of the keys. The driver times each call. */
+  /** This function gives the count of events of each key, in the order of the keys. The child `arm.ts` times each call. */
   history(key: string): Promise<number>;
   backup(): Promise<BackupFacts>;
   /** This function gives the count of the ids that the store does not have. */
@@ -307,7 +299,7 @@ function gitOps(place: Place): ArmOps {
       const restoreMs = performance.now() - start;
       const bytes = folderBytes(remote);
       rmSync(restored, { recursive: true, force: true });
-      return { ms: 0, bytes, restoreMs, restoredEvents };
+      return { backupMs: 0, bytes, restoreMs, restoredEvents };
     },
     async missing(ids) {
       const out = mustGit(remote, ["log", "-n", String(ids.length + 2000), "--format=%s", "main"]);
@@ -404,7 +396,7 @@ function sqliteOps(place: Place): ArmOps {
       } finally {
         db.close();
       }
-      const ms = performance.now() - start;
+      const backupMs = performance.now() - start;
       const restored = join(place.dir, "restored.db");
       const restoreStart = performance.now();
       copyFileSync(copy, restored);
@@ -424,7 +416,7 @@ function sqliteOps(place: Place): ArmOps {
       }
       const restoreMs = performance.now() - restoreStart;
       for (const file of [copy, restored, `${restored}-wal`, `${restored}-shm`]) rmSync(file, { force: true });
-      return { ms, bytes, restoreMs, restoredEvents };
+      return { backupMs, bytes, restoreMs, restoredEvents };
     },
     async missing(ids) {
       const log = openEventLog(path, parseChangeEvent, {
@@ -598,7 +590,7 @@ function mongoOps(place: Place): ArmOps {
       const archive = join(place.dir, "dump.archive");
       const start = performance.now();
       tool("mongodump", [`--db=${MONGO_DB}`, `--archive=${archive}`]);
-      const ms = performance.now() - start;
+      const backupMs = performance.now() - start;
       const bytes = statSync(archive).size;
       const restoreStart = performance.now();
       tool("mongorestore", [`--archive=${archive}`, `--nsFrom=${MONGO_DB}.*`, "--nsTo=restored.*", "--drop", "--writeConcern={w:'majority',j:true}"]);
@@ -606,7 +598,7 @@ function mongoOps(place: Place): ArmOps {
       const restoreMs = performance.now() - restoreStart;
       await withClient(async (client) => await client.db("restored").dropDatabase());
       rmSync(archive, { force: true });
-      return { ms, bytes, restoreMs, restoredEvents };
+      return { backupMs, bytes, restoreMs, restoredEvents };
     },
     missing: (ids) =>
       withClient(async (client) => {
