@@ -1,0 +1,593 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 36cf2cb..cf2a3e8 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -38,19 +38,6 @@ jobs:
+       changesets: false
+       release-check: false
+ 
+-  # The crash suite of the home (crash.yml). It runs only when a pull request changes the home, the suite or the lock file.
+-  crash:
+-    uses: ./.github/workflows/crash.yml
+-    permissions:
+-      contents: read
+-
+-  # The trace-cost gate of the home (trace-cost.yml). It runs only when a pull request changes the read path, the bench,
+-  # the lock file or the workflow.
+-  trace-cost:
+-    uses: ./.github/workflows/trace-cost.yml
+-    permissions:
+-      contents: read
+-
+   # Each preset of `pnpm package add` makes a package, and that package passes its typecheck and its tests.
+   # The tests of the preset service hold its entry to describe() and lint() of @mark1russell7/service (OTH-5).
+   # A test of the CLI compares this list with the presets of the CLI.
+@@ -174,7 +161,7 @@ jobs:
+   ci-ok:
+     name: CI OK
+     if: ${{ !cancelled() }}
+-    needs: [ci, oldest-node, crash, trace-cost, presets, stamp, site]
++    needs: [ci, oldest-node, presets, stamp, site]
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+     permissions: {}
+diff --git a/.github/workflows/compare.yml b/.github/workflows/compare.yml
+index 592e7f6..4e1a856 100644
+--- a/.github/workflows/compare.yml
++++ b/.github/workflows/compare.yml
+@@ -25,9 +25,9 @@ on:
+       os:
+         description: The image of the runners.
+         default: windows-2025
+-  # The ruleset of main asks for the check "Compare OK", thus each pull request starts the workflow. The job changes skips
+-  # the run of a pull request that does not change the bench.
+-  pull_request:
++  # gates.yml calls this workflow on a pull request that changes an input of its programs
++  # (packages/sqlite/bench/gate-plan.ts).
++  workflow_call:
+ 
+ permissions:
+   contents: read
+@@ -41,25 +41,7 @@ defaults:
+     shell: bash
+ 
+ jobs:
+-  changes:
+-    runs-on: ubuntu-latest
+-    timeout-minutes: 10
+-    permissions:
+-      pull-requests: read
+-    outputs:
+-      match: ${{ steps.changes.outputs.match }}
+-    steps:
+-      - id: changes
+-        uses: mark1russell7/template/.github/actions/changes@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
+-        with:
+-          paths: |
+-            packages/sqlite/compare/**
+-            pnpm-lock.yaml
+-            .github/workflows/compare.yml
+-
+   plan:
+-    needs: changes
+-    if: needs.changes.outputs.match == 'true'
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+     outputs:
+@@ -166,10 +148,11 @@ jobs:
+           overwrite: true
+           retention-days: 90
+ 
++  # On a pull request, the job "Compare OK" of gates.yml gives the result.
+   compare-ok:
+     name: Compare OK
+-    if: ${{ !cancelled() }}
+-    needs: [changes, plan, compare]
++    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
++    needs: [plan, compare]
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+     permissions: {}
+diff --git a/.github/workflows/crash.yml b/.github/workflows/crash.yml
+index 639cb2e..56e670d 100644
+--- a/.github/workflows/crash.yml
++++ b/.github/workflows/crash.yml
+@@ -3,18 +3,27 @@
+ # the file again and examines it. Then a rerun with no stop completes the work, and the suite examines the file again.
+ # The suite starts many processes, and its stops at a time depend on the load. Thus it runs only in CI.
+ #
+-# ci.yml calls this workflow, so the check CI OK of the ruleset needs it. The job changes examines the changed files of a
+-# pull request. The suite runs only when the code of the home, the suite, the lock file or this file changed. A push or a
+-# release does not repeat it: the pull request of the change ran it. The schedule runs it on main each week, because a
+-# new Node.js can bring a new SQLite. Each run uploads the record of each stop as an artifact.
++# gates.yml calls this workflow on a pull request that is ready, and the check Scale OK of the ruleset needs its result. A
++# push or a release does not repeat it: the pull request of the change ran it. The schedule runs it on main each week,
++# because a new Node.js can bring a new SQLite. Each run uploads the record of each stop as an artifact.
+ #
+ # The job power is the power-cut test (packages/sqlite/power, roadmap SQ-26). The disk tier of @mark1russell7/harness
+-# starts a writer on LazyFS, and loses each write after the last fsync. The job runs when the code of the home, the
+-# power test, the lock file or this file changed.
++# starts a writer on LazyFS, and loses each write after the last fsync.
+ name: Crash
+ 
+ on:
++  # gates.yml calls this workflow on a pull request that changes an input of its programs
++  # (packages/sqlite/bench/gate-plan.ts).
+   workflow_call:
++    inputs:
++      suite:
++        description: With true, the crash suite runs
++        type: boolean
++        default: false
++      power:
++        description: With true, the power-cut test runs
++        type: boolean
++        default: false
+   # A person starts a run on a branch: gh workflow run crash.yml --ref <branch>
+   workflow_dispatch:
+   schedule:
+@@ -32,61 +41,9 @@ defaults:
+     shell: bash
+ 
+ jobs:
+-  # release.yml calls ci.yml with only "contents: read". Thus this job reads the changed files with git, not with the
+-  # API of pull requests: a nested job with more permissions stops the release run.
+-  changes:
+-    runs-on: ubuntu-latest
+-    timeout-minutes: 10
+-    outputs:
+-      run: ${{ steps.paths.outputs.run }}
+-      power: ${{ steps.paths.outputs.power }}
+-    steps:
+-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+-        with:
+-          persist-credentials: false
+-          fetch-depth: 0
+-      - name: Examine the changed files
+-        id: paths
+-        env:
+-          EVENT: ${{ github.event_name }}
+-          WORKFLOW: ${{ github.workflow }}
+-          BASE: ${{ github.event.pull_request.base.sha }}
+-        run: |
+-          # A manual run of this file and the weekly run always run the suite
+-          if [ "$EVENT" = schedule ] || { [ "$EVENT" = workflow_dispatch ] && [ "$WORKFLOW" = "Crash" ]; }; then
+-            echo "run=true" >> "$GITHUB_OUTPUT"
+-            echo "power=true" >> "$GITHUB_OUTPUT"
+-            exit 0
+-          fi
+-          if [ "$EVENT" != pull_request ]; then
+-            echo "run=false" >> "$GITHUB_OUTPUT"
+-            echo "power=false" >> "$GITHUB_OUTPUT"
+-            echo "A push or a release does not repeat the crash suite and the power test. The pull request of the change ran them." >> "$GITHUB_STEP_SUMMARY"
+-            exit 0
+-          fi
+-          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+-            echo "run=true" >> "$GITHUB_OUTPUT"
+-            echo "power=true" >> "$GITHUB_OUTPUT"
+-            exit 0
+-          fi
+-          files="$(git diff --name-only "$BASE" "$GITHUB_SHA")"
+-          if echo "$files" | grep -qxE 'packages/sqlite/(src|crash)/.*|packages/sqlite/package\.json|packages/sqlite/vitest\.crash\.config\.ts|pnpm-lock\.yaml|\.github/workflows/crash\.yml'; then
+-            echo "run=true" >> "$GITHUB_OUTPUT"
+-          else
+-            echo "run=false" >> "$GITHUB_OUTPUT"
+-            echo "No code of the home, file of the suite, lock file or crash workflow changed, so the suite did not run." >> "$GITHUB_STEP_SUMMARY"
+-          fi
+-          if echo "$files" | grep -qxE 'packages/sqlite/(src|power)/.*|packages/sqlite/package\.json|packages/sqlite/vitest\.power\.config\.ts|pnpm-lock\.yaml|\.github/workflows/crash\.yml'; then
+-            echo "power=true" >> "$GITHUB_OUTPUT"
+-          else
+-            echo "power=false" >> "$GITHUB_OUTPUT"
+-            echo "No code of the home, file of the power test, lock file or crash workflow changed, so the power test did not run." >> "$GITHUB_STEP_SUMMARY"
+-          fi
+-
+   crash:
+     name: Crash suite (node ${{ matrix.node }})
+-    needs: changes
+-    if: ${{ needs.changes.outputs.run == 'true' }}
++    if: ${{ github.event_name != 'pull_request' || inputs.suite }}
+     runs-on: ubuntu-latest
+     timeout-minutes: 30
+     strategy:
+@@ -132,8 +89,7 @@ jobs:
+ 
+   power:
+     name: Power cut (LazyFS)
+-    needs: changes
+-    if: ${{ needs.changes.outputs.power == 'true' }}
++    if: ${{ github.event_name != 'pull_request' || inputs.power }}
+     # Each case starts a privileged container with LazyFS, a FUSE file system. The AppArmor profile of Docker refuses a
+     # FUSE mount in a container that is not privileged.
+     runs-on: ubuntu-24.04
+diff --git a/.github/workflows/gates.yml b/.github/workflows/gates.yml
+new file mode 100644
+index 0000000..3e8cc44
+--- /dev/null
++++ b/.github/workflows/gates.yml
+@@ -0,0 +1,138 @@
++# The timed gates of a pull request. Each one has its own workflow file, which a person can also start. This workflow finds
++# the gates that a pull request needs, and it calls them.
++#
++# A draft starts no timed gate, so it takes no runner here. The gates start when the pull request is ready for review, and
++# on each later push.
++#
++# The job changes starts a gate when the pull request changes an input of the gate. packages/sqlite/bench/gate-plan.ts
++# reads the inputs from the imports of the programs of the gate, so this file has no list of paths. A path that the plan
++# does not know starts each gate. A gate that does not start takes no runner, and its check is skipped.
++#
++# The ruleset of main requires "Scale OK" and "Compare OK". "Scale OK" also judges the crash suite, the power-cut test and
++# the trace-cost gate, and it waits for each gate. Thus no pull request merges with a failed gate, or before its gates end.
++name: Gates
++
++on:
++  pull_request:
++    types: [opened, synchronize, reopened, ready_for_review]
++
++permissions: {}
++
++concurrency:
++  # A newer head of a pull request cancels the run of the older head, with each gate that it called.
++  group: gates-${{ github.ref }}
++  cancel-in-progress: true
++
++defaults:
++  run:
++    shell: bash
++
++jobs:
++  changes:
++    if: ${{ !github.event.pull_request.draft }}
++    runs-on: ubuntu-latest
++    timeout-minutes: 10
++    outputs:
++      gates: ${{ steps.plan.outputs.gates }}
++    steps:
++      # HEAD is the merge commit of the pull request, and its first parent is the base.
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++          fetch-depth: 2
++      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
++        with:
++          node-version: 26
++      # The plan needs no installed package. Only a change of the lock file needs its reader. With no reader, each gate
++      # that has a package starts.
++      - name: Get the reader of the lock file
++        run: |
++          if git diff --quiet HEAD^1 HEAD -- pnpm-lock.yaml; then exit 0; fi
++          npm install --prefix "$RUNNER_TEMP/lock" --no-save --no-audit --no-fund --ignore-scripts @mark1russell7/package-id@0.1.4 || echo "::warning::The job could not install the reader of the lock file."
++          echo "LOCK_READER=$RUNNER_TEMP/lock/node_modules/@mark1russell7/package-id/build/lockfile.js" >> "$GITHUB_ENV"
++      - name: Find the gates with a changed input
++        id: plan
++        run: node packages/sqlite/bench/gate-plan.ts
++
++  # One workflow has the crash suite and the power-cut test. Each one starts for its own inputs.
++  crash:
++    needs: changes
++    if: contains(needs.changes.outputs.gates, 'crash') || contains(needs.changes.outputs.gates, 'power')
++    permissions:
++      contents: read
++    uses: ./.github/workflows/crash.yml
++    with:
++      suite: ${{ contains(needs.changes.outputs.gates, 'crash') }}
++      power: ${{ contains(needs.changes.outputs.gates, 'power') }}
++
++  trace:
++    needs: changes
++    if: contains(needs.changes.outputs.gates, 'trace')
++    permissions:
++      contents: read
++    uses: ./.github/workflows/trace-cost.yml
++
++  scale:
++    needs: changes
++    if: contains(needs.changes.outputs.gates, 'scale')
++    permissions:
++      contents: read
++    uses: ./.github/workflows/scale.yml
++
++  compare:
++    needs: changes
++    if: contains(needs.changes.outputs.gates, 'compare')
++    permissions:
++      contents: read
++    uses: ./.github/workflows/compare.yml
++
++  # The two required checks. On a draft they have another name, so a draft has no check that a merge can take for a pass of
++  # the gates. GitHub gives a job its name from an expression only when the job runs, so these jobs also run when no gate
++  # starts.
++  scale-ok:
++    name: ${{ github.event.pull_request.draft && 'The gates wait for ready' || 'Scale OK' }}
++    if: ${{ !cancelled() && !github.event.pull_request.draft }}
++    needs: [changes, crash, trace, scale, compare]
++    runs-on: ubuntu-latest
++    timeout-minutes: 10
++    permissions: {}
++    steps:
++      - uses: mark1russell7/template/.github/actions/gate-summary@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
++        if: ${{ !cancelled() }}
++        with:
++          gate: speed
++          needs: >-
++            {"changes": {"result": "${{ needs.changes.result }}", "outputs":
++            {"match": "${{ contains(needs.changes.outputs.gates, 'scale') }}"}},
++            "scale": ${{ toJSON(needs.scale) }}}
++      - uses: mark1russell7/template/.github/actions/gate-summary@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
++        if: ${{ !cancelled() }}
++        with:
++          gate: speed
++          needs: >-
++            {"changes": {"result": "${{ needs.changes.result }}", "outputs":
++            {"match": "${{ contains(needs.changes.outputs.gates, 'trace') }}"}},
++            "trace": ${{ toJSON(needs.trace) }}}
++      - uses: mark1russell7/template/.github/actions/gate-summary@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
++        if: ${{ !cancelled() }}
++        with:
++          needs: >-
++            {"changes": {"result": "${{ needs.changes.result }}", "outputs":
++            {"match": "${{ contains(needs.changes.outputs.gates, 'crash') || contains(needs.changes.outputs.gates, 'power') }}"}},
++            "crash": ${{ toJSON(needs.crash) }}}
++
++  compare-ok:
++    name: ${{ github.event.pull_request.draft && 'The comparison waits for ready' || 'Compare OK' }}
++    if: ${{ !cancelled() && !github.event.pull_request.draft }}
++    needs: [changes, compare]
++    runs-on: ubuntu-latest
++    timeout-minutes: 10
++    permissions: {}
++    steps:
++      - uses: mark1russell7/template/.github/actions/gate-summary@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
++        if: ${{ !cancelled() }}
++        with:
++          needs: >-
++            {"changes": {"result": "${{ needs.changes.result }}", "outputs":
++            {"match": "${{ contains(needs.changes.outputs.gates, 'compare') }}"}},
++            "compare": ${{ toJSON(needs.compare) }}}
+diff --git a/.github/workflows/scale.yml b/.github/workflows/scale.yml
+index 0c60e89..2646131 100644
+--- a/.github/workflows/scale.yml
++++ b/.github/workflows/scale.yml
+@@ -28,9 +28,9 @@ on:
+         default: "[1000, 10000, 100000, 1000000, 10000000]"
+   schedule:
+     - cron: "50 7 * * 3"
+-  # Each pull request starts the workflow, thus the ruleset can ask for "Scale OK". The job changes skips the rungs of a
+-  # pull request that does not change the package.
+-  pull_request:
++  # gates.yml calls this workflow on a pull request that changes an input of its programs
++  # (packages/sqlite/bench/gate-plan.ts).
++  workflow_call:
+ 
+ permissions:
+   contents: read
+@@ -44,28 +44,7 @@ defaults:
+     shell: bash
+ 
+ jobs:
+-  changes:
+-    runs-on: ubuntu-latest
+-    timeout-minutes: 10
+-    permissions:
+-      pull-requests: read
+-    outputs:
+-      match: ${{ steps.changes.outputs.match }}
+-    steps:
+-      - id: changes
+-        uses: mark1russell7/template/.github/actions/changes@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
+-        with:
+-          # A change of the source can change a growth, so it starts the bench too
+-          paths: |
+-            packages/sqlite/scale/**
+-            packages/sqlite/src/**
+-            packages/sqlite/package.json
+-            pnpm-lock.yaml
+-            .github/workflows/scale.yml
+-
+   plan:
+-    needs: changes
+-    if: needs.changes.outputs.match == 'true'
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+     outputs:
+@@ -141,8 +120,8 @@ jobs:
+           retention-days: 90
+ 
+   growth:
+-    needs: [changes, plan, bench]
+-    if: ${{ !cancelled() && needs.changes.outputs.match == 'true' }}
++    needs: [plan, bench]
++    if: ${{ !cancelled() }}
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+     steps:
+@@ -175,10 +154,11 @@ jobs:
+           if-no-files-found: warn
+           retention-days: 90
+ 
++  # On a pull request, the job "Scale OK" of gates.yml gives the result.
+   scale-ok:
+     name: Scale OK
+-    if: ${{ !cancelled() }}
+-    needs: [changes, plan, bench, growth]
++    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
++    needs: [plan, bench, growth]
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+     permissions: {}
+diff --git a/.github/workflows/trace-cost.yml b/.github/workflows/trace-cost.yml
+index 0c6c478..4148204 100644
+--- a/.github/workflows/trace-cost.yml
++++ b/.github/workflows/trace-cost.yml
+@@ -11,12 +11,13 @@
+ # The same jobs measure a statement with an SDK, step by step: the call, the check, the span, its attributes and the part
+ # of this package. The verdict holds the whole span and the part of this package to TRACE_SDK_LIMITS.
+ #
+-# ci.yml calls this workflow, so the check CI OK of the ruleset needs it. The job changes examines the changed files of a
+-# pull request. The gate runs only when the read path, the bench, the lock file or this file changed. A push or a
+-# release does not repeat it. The schedule runs it on main each week, because a new Node.js can change the cost.
++# gates.yml calls this workflow on a pull request that is ready, and the check Scale OK of the ruleset needs its result. A
++# push or a release does not repeat it. The schedule runs it on main each week, because a new Node.js can change the cost.
+ name: Trace cost
+ 
+ on:
++  # gates.yml calls this workflow on a pull request that changes an input of its programs
++  # (packages/sqlite/bench/gate-plan.ts).
+   workflow_call:
+   # A person starts a run on a branch: gh workflow run trace-cost.yml --ref <branch> -f flip=true
+   workflow_dispatch:
+@@ -43,51 +44,8 @@ defaults:
+     shell: bash
+ 
+ jobs:
+-  # release.yml calls ci.yml with only "contents: read". Thus this job reads the changed files with git, not with the
+-  # API of pull requests.
+-  changes:
+-    runs-on: ubuntu-latest
+-    timeout-minutes: 10
+-    outputs:
+-      match: ${{ steps.paths.outputs.match }}
+-    steps:
+-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+-        with:
+-          persist-credentials: false
+-          fetch-depth: 0
+-      - name: Examine the changed files
+-        id: paths
+-        env:
+-          EVENT: ${{ github.event_name }}
+-          WORKFLOW: ${{ github.workflow }}
+-          BASE: ${{ github.event.pull_request.base.sha }}
+-        run: |
+-          # A manual run of this file and the weekly run always run the gate
+-          if [ "$EVENT" = schedule ] || { [ "$EVENT" = workflow_dispatch ] && [ "$WORKFLOW" = "Trace cost" ]; }; then
+-            echo "match=true" >> "$GITHUB_OUTPUT"
+-            exit 0
+-          fi
+-          if [ "$EVENT" != pull_request ]; then
+-            echo "match=false" >> "$GITHUB_OUTPUT"
+-            echo "A push or a release does not repeat the trace-cost gate. The pull request of the change ran it." >> "$GITHUB_STEP_SUMMARY"
+-            exit 0
+-          fi
+-          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+-            echo "match=true" >> "$GITHUB_OUTPUT"
+-            exit 0
+-          fi
+-          files="$(git diff --name-only "$BASE" "$GITHUB_SHA")"
+-          if echo "$files" | grep -qxE 'packages/sqlite/src/(trace|otel|database|node-sqlite|faults)\.ts|packages/sqlite/bench/trace-cost.*|packages/sqlite/package\.json|pnpm-lock\.yaml|\.github/workflows/trace-cost\.yml'; then
+-            echo "match=true" >> "$GITHUB_OUTPUT"
+-          else
+-            echo "match=false" >> "$GITHUB_OUTPUT"
+-            echo "No file of the read path, the bench, the lock file or the workflow changed, so the trace-cost gate did not run." >> "$GITHUB_STEP_SUMMARY"
+-          fi
+-
+   measure:
+     name: Trace cost (job ${{ matrix.job }})
+-    needs: changes
+-    if: ${{ needs.changes.outputs.match == 'true' }}
+     runs-on: ubuntu-latest
+     timeout-minutes: 30
+     strategy:
+@@ -126,8 +84,8 @@ jobs:
+           retention-days: 90
+ 
+   verdict:
+-    needs: [changes, measure]
+-    if: ${{ !cancelled() && needs.changes.outputs.match == 'true' }}
++    needs: measure
++    if: ${{ !cancelled() }}
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+     steps:
+@@ -161,11 +119,11 @@ jobs:
+         run: node packages/sqlite/bench/trace-cost.ts verdict "$RUNNER_TEMP/trace-cost"
+ 
+   # The summary of the gate. The marker gate: speed tells the tools that read the gates of a repository that this check is a
+-  # speed gate. ci.yml calls this workflow, so CI OK holds it.
++  # speed gate. On a pull request, the job "Scale OK" of gates.yml gives the result.
+   trace-cost-ok:
+     name: Trace cost OK
+-    if: ${{ !cancelled() }}
+-    needs: [changes, measure, verdict]
++    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
++    needs: [measure, verdict]
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+     permissions: {}
+diff --git a/packages/sqlite/bench/gates-workflow.test.ts b/packages/sqlite/bench/gates-workflow.test.ts
+new file mode 100644
+index 0000000..4e67e3c
+--- /dev/null
++++ b/packages/sqlite/bench/gates-workflow.test.ts
+@@ -0,0 +1,72 @@
++import { readdirSync, readFileSync } from "node:fs";
++import { fileURLToPath } from "node:url";
++import { describe, expect, it } from "vitest";
++import { TABLE } from "./gate-plan.ts";
++
++const FOLDER = fileURLToPath(new URL("../../../.github/workflows/", import.meta.url));
++const IDS = TABLE.gates.map(({ id }) => id);
++const FILES = [...new Set(TABLE.gates.map(({ workflow }) => workflow.replace(/^.*\//u, "")))];
++/** The job of `gates.yml` for each workflow file. The gates `crash` and `power` are two inputs of one job. */
++const JOBS = { "crash.yml": "crash", "trace-cost.yml": "trace", "scale.yml": "scale", "compare.yml": "compare" };
++
++const read = (name: string): string => readFileSync(`${FOLDER}${name}`, "utf8").replaceAll("\r\n", "\n");
++
++/** This function gives the text of one job of a workflow. */
++function job(id: string, name = "gates.yml"): string {
++  return new RegExp(`^  ${id}:\\n(?:(?: {3}.*)?\\n)*`, "mu").exec(read(name))?.[0] ?? "";
++}
++
++/** This function gives the jobs that a job of `gates.yml` waits for. */
++function needs(id: string): string[] {
++  return (/needs: \[(.*)\]/u.exec(job(id))?.[1]?.split(", ") ?? []).sort();
++}
++
++const has = (id: string): string => `contains(needs.changes.outputs.gates, '${id}')`;
++
++describe("gates.yml", () => {
++  it("calls the workflow of each gate of the plan, and no other", () => {
++    const called = [...read("gates.yml").matchAll(/uses: \.\/\.github\/workflows\/([\w-]+\.yml)/gu)].map((match) => match[1]);
++    expect(called.sort()).toEqual([...FILES].sort());
++    expect(Object.keys(JOBS).sort()).toEqual([...FILES].sort());
++    for (const [name, id] of Object.entries(JOBS)) expect(job(id)).toContain(`uses: ./.github/workflows/${name}\n`);
++  });
++
++  it("starts each gate from its own id", () => {
++    for (const id of ["trace", "scale", "compare"]) expect(job(id)).toContain(`    needs: changes\n    if: ${has(id)}\n`);
++    expect(job("crash")).toContain(`    if: ${has("crash")} || ${has("power")}\n`);
++    expect(job("crash")).toContain(`suite: \${{ ${has("crash")} }}\n      power: \${{ ${has("power")} }}\n`);
++    expect(job("crash", "crash.yml")).toContain("if: ${{ github.event_name != 'pull_request' || inputs.suite }}");
++    expect(job("power", "crash.yml")).toContain("if: ${{ github.event_name != 'pull_request' || inputs.power }}");
++  });
++
++  it("finds an id in the output only for its own gate, because no id is a part of another id", () => {
++    for (const id of IDS) expect(IDS.filter((other) => other.includes(id))).toEqual([id]);
++  });
++
++  it("starts nothing on a draft, and a draft has no check with a required name", () => {
++    expect(read("gates.yml")).toContain("types: [opened, synchronize, reopened, ready_for_review]");
++    expect(job("changes")).toContain("if: ${{ !github.event.pull_request.draft }}");
++    for (const [id, name] of [["scale-ok", "Scale OK"], ["compare-ok", "Compare OK"]] as const) {
++      expect(job(id)).toContain("if: ${{ !cancelled() && !github.event.pull_request.draft }}");
++      expect(job(id)).toMatch(new RegExp(`name: \\$\\{\\{ github\\.event\\.pull_request\\.draft && '[^']+' \\|\\| '${name}' \\}\\}`, "u"));
++    }
++  });
++
++  it("holds the required checks until the gates end, and Scale OK judges each gate that has no required check", () => {
++    expect(needs("scale-ok")).toEqual(["changes", ...Object.values(JOBS)].sort());
++    expect(needs("compare-ok")).toEqual(["changes", "compare"]);
++    for (const id of ["scale", "trace", "crash"]) expect(job("scale-ok")).toContain(`"${id}": \${{ toJSON(needs.${id}) }}}`);
++    expect(job("compare-ok")).toContain('"compare": ${{ toJSON(needs.compare) }}}');
++  });
++
++  it("is the only workflow that starts these gates on a pull request, and each gate has its own concurrency group", () => {
++    for (const name of FILES) {
++      expect(read(name)).toMatch(/^ {2}workflow_call:/mu);
++      expect(read(name)).not.toMatch(/^ {2}pull_request:/mu);
++      // In a called workflow, github.workflow is the name of the caller, thus two gates with it cancel each other.
++      expect(read(name)).toContain(`\n  group: ${name.replace(".yml", "")}-\${{ `);
++      const callers = readdirSync(FOLDER).filter((other) => read(other).includes(`uses: ./.github/workflows/${name}`));
++      expect(callers).toEqual(["gates.yml"]);
++    }
++  });
++});
