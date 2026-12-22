@@ -185,9 +185,10 @@ export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
     },
     live: tracer instanceof ProxyTracer ? sdkRegistered : always,
     statement(facts: () => StatementFacts): StatementSpan | undefined {
-      if (!records(context.active())) return undefined;
+      const parent = context.active();
+      if (!records(parent)) return undefined;
       const known = facts();
-      const span = tracer.startSpan(known.summary === "" ? "sqlite" : known.summary, { kind: SpanKind.CLIENT, attributes: statementAttributes(known, namespace) });
+      const span = tracer.startSpan(known.summary === "" ? "sqlite" : known.summary, { kind: SpanKind.CLIENT, attributes: statementAttributes(known, namespace) }, parent);
       return {
         end(error?: unknown): void {
           if (error !== undefined) fail(span, error);
