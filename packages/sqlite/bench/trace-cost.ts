@@ -6,19 +6,20 @@
  * - `node bench/trace-cost.ts measure <job> [rounds] [--flip]` starts a paired child for each case and round. It writes
  *   one JSON line for each record, then one line with the computer. With `--flip`, the trace of the candidate waits a
  *   tenth of the time of a read at each statement. The flip shows that the gate blocks a cost. Without `--flip`, the
- *   first rounds also start a child with an SDK (`--sdk`), for the report of the cost of a span with an SDK.
+ *   first rounds also start one child with an SDK for each step of `SDK_STEPS`.
  * - `node bench/trace-cost.ts verdict <folder>` reads each `records.jsonl` in the folder and its folders. The margin
  *   comes from the variable `TRACE_MARGIN`, a ratio above 1 and at most the claim 1.02. Without it, the read only
- *   reports, and it prints the margin of 5 jobs or more.
+ *   reports, and it prints the margin of 5 jobs or more. The limits with an SDK come from the variable
+ *   `TRACE_SDK_LIMITS`, a JSON object with a ratio for each case of `SDK_CLAIM_CASES`.
  */
 import { execFile } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { gateLine, writeGateLine } from "@mark1russell7/rigor-bench";
+import { writeGateLine } from "@mark1russell7/rigor-bench";
 import { benchEnv } from "@mark1russell7/rigor-bench/fresh";
-import { sdkCost, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin } from "./trace-cost-gate.ts";
+import { SDK_STEPS, sdkCost, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine } from "./trace-cost-gate.ts";
 
 const CHILD = fileURLToPath(new URL("./trace-cost-child.ts", import.meta.url));
 const run = promisify(execFile);
@@ -52,9 +53,13 @@ async function measure(job: string, rounds: number, flip: boolean): Promise<void
       line(JSON.stringify({ record: "pair", job, pair: "aa", ...(records["aa"] as object) }));
       line(JSON.stringify({ record: "calls", job, case: name, round: global, calls: records["calls"] }));
       if (flip || round >= TRACE_SDK_ROUNDS) continue;
-      // The cost with an SDK: a report with no claim
-      const sdk = lastJson((await run(process.execPath, [...argv, "--sdk"], { maxBuffer: 1 << 20 })).stdout);
-      line(JSON.stringify({ record: "sdk", job, ...(sdk["candidate"] as object), calls: sdk["calls"] }));
+      for (const { from, to, cases } of SDK_STEPS) {
+        if (!cases.includes(name)) continue;
+        const sdk = lastJson((await run(process.execPath, [...argv, "--from", from, "--to", to], { maxBuffer: 1 << 20 })).stdout);
+        const facts = { record: "sdk", job, from, to, calls: sdk["calls"] };
+        line(JSON.stringify({ ...facts, pair: "trace", ...(sdk["candidate"] as object) }));
+        line(JSON.stringify({ ...facts, pair: "aa", ...(sdk["aa"] as object) }));
+      }
     }
   }
   line(JSON.stringify({ record: "env", job, flip, env: benchEnv() }));
@@ -72,6 +77,28 @@ function linesIn(folder: string): unknown[] {
   return lines;
 }
 
+/** This function reads the cost with an SDK, prints it and sets the exit code. */
+function sdkVerdict(lines: readonly unknown[], summary: string | undefined): void {
+  const costs = sdkCost(lines);
+  if (costs.length === 0) return;
+  const rows = ["| Step | Case | Ratio | ns for each statement | Rounds |", "| --- | --- | --- | --- | --- |"];
+  for (const item of costs) {
+    line(JSON.stringify({ record: "sdk cost", ...item }));
+    rows.push(`| ${item.from} to ${item.to} | ${item.case} | ${item.ratio.toFixed(4)} | ${item.nanoseconds.toFixed(0)} | ${item.rounds} |`);
+  }
+  const read = sdkRead(lines, sdkMargins(process.env["TRACE_SDK_LIMITS"]));
+  line(JSON.stringify({ record: "sdk run limit", derived: read.derived }));
+  if (summary !== undefined) appendFileSync(summary, `The cost of a span with an SDK, by its steps:\n\n${rows.join("\n")}\n\nThe run limits of the jobs: ${JSON.stringify(read.derived)}.\n\n`);
+  if (read.gate === undefined) {
+    line("gate with an SDK: no limits, so the read only reports.");
+    return;
+  }
+  for (const item of read.gate.cases) line(`${item.case}: ${item.outcome}. ${item.reason}`);
+  writeGateLine(verdictLine(read.gate, "sqlite span cost with an SDK", "of the time with the trace over its base"));
+  line(`gate with an SDK: ${read.gate.outcome}. ${read.gate.reason}`);
+  if (read.gate.outcome !== "pass") process.exitCode = 1;
+}
+
 /** This function reads the jobs of a folder against the margin, prints the read and sets the exit code. */
 function verdict(folder: string): void {
   const lines = linesIn(folder);
@@ -84,12 +111,7 @@ function verdict(folder: string): void {
     line(`job ${item.job}, ${item.case}: trace / no trace ${item.ratio.toFixed(4)}, A/A ${item.aaRatio?.toFixed(4) ?? "none"}, ${item.rounds} rounds`);
     rows.push(`| ${item.job} | ${item.case} | ${item.ratio.toFixed(4)} | ${item.aaRatio?.toFixed(4) ?? "none"} | ${item.rounds} |`);
   }
-  const sdkRows = ["| Case | With an SDK / no trace | ns for each statement | Rounds |", "| --- | --- | --- | --- |"];
-  for (const item of sdkCost(lines)) {
-    line(JSON.stringify({ record: "sdk cost", ...item }));
-    sdkRows.push(`| ${item.case} | ${item.ratio.toFixed(4)} | ${item.nanoseconds.toFixed(0)} | ${item.rounds} |`);
-  }
-  if (summary !== undefined) appendFileSync(summary, `The cost of a span with an SDK (a report, with no claim):\n\n${sdkRows.join("\n")}\n\n`);
+  sdkVerdict(lines, summary);
   const derived = read.derived === undefined ? undefined : Math.exp(read.derived.limit);
   line(JSON.stringify({ record: "run limit", jobs: jobs.length, derived: read.derived, ratio: derived }));
   if (summary !== undefined) appendFileSync(summary, `${rows.join("\n")}\n\nThe run limit of ${jobs.length} jobs: ${derived?.toFixed(4) ?? "none (fewer than 5 jobs)"}. The claim: at most ${TRACE_CLAIM}.\n\n`);
@@ -103,9 +125,7 @@ function verdict(folder: string): void {
     return;
   }
   for (const item of read.gate.cases) line(`${item.case}: ${item.outcome}. ${item.reason}`);
-  const outcome = read.gate.outcome === "pass" ? "within" : read.gate.outcome === "block" ? "beyond" : "cannot decide";
-  const percent = ((Math.exp(margin) - 1) * 100).toFixed(2);
-  writeGateLine(gateLine([{ case: "trace with no SDK", outcome }], { title: "sqlite trace cost", enforced: true, reason: `the trace with no SDK adds at most ${percent} % to a prepared read, over ${jobs.length} jobs` }));
+  writeGateLine(verdictLine(read.gate, "sqlite trace cost with no SDK", "trace / no trace"));
   line(`gate: ${read.gate.outcome}. ${read.gate.reason}`);
   if (read.gate.outcome !== "pass") process.exitCode = 1;
 }

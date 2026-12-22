@@ -1,6 +1,6 @@
 /**
  * A paired child of the trace-cost gate (`trace-cost.ts`): `node bench/trace-cost-child.ts --case <case> --round <n>
- * --offset <n> --steps <n> [--flip | --sdk]`.
+ * --offset <n> --steps <n> [--flip | --from <level> --to <level>]`.
  *
  * The child writes a file of events. Then it opens three connections to the file, one for each source of a pair:
  *
@@ -13,9 +13,9 @@
  * on each source of a pair. Each sample is a burst of prepared reads on the same keys. With `--flip`, the trace of the
  * candidate waits a tenth of the time of a read at each statement. The flip shows one time that the gate blocks a cost.
  *
- * With `--sdk`, the child registers an SDK of OpenTelemetry before the opens. The SDK is a context manager and a tracer
+ * With `--from` and `--to`, the base and the candidate are two levels of `TRACE_LEVELS`, and the child registers an SDK of OpenTelemetry before the opens. The SDK is a context manager and a tracer
  * provider. The provider has a batch processor and an exporter that drops each span. Each sample is in an active span that records, so each
- * read of the candidate makes a span. This gives the cost of a span with an SDK. It is a report, with no claim.
+ * read of a level with a span makes a span. The copy has the level of the base.
  *
  * The last line on the standard output is `{ "candidate": PairedTime, "aa": PairedTime, "calls": n, "check": n }`.
  */
@@ -25,7 +25,7 @@ import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { CHILD_SOURCES, pairedChild, type ChildSource } from "@mark1russell7/rigor-bench";
-import { context, trace as otelTrace, type Context } from "@opentelemetry/api";
+import { context, SpanKind, trace as otelTrace, type Attributes, type Context } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { BatchSpanProcessor, TracerProvider, type SpanExporter } from "@opentelemetry/sdk-trace";
 import { mulberry32, seedOf } from "@mark1russell7/rigor-generators";
@@ -33,7 +33,7 @@ import { openDatabase } from "../src/database.ts";
 import { sqliteTrace } from "../src/otel.ts";
 import { transaction } from "../src/transaction.ts";
 import type { SqlTrace } from "../src/trace.ts";
-import { TRACE_CASES, TRACE_EVENTS, TRACE_SAMPLE_MS, type TraceCase } from "./trace-cost-gate.ts";
+import { TRACE_CASES, TRACE_EVENTS, TRACE_LEVELS, TRACE_SAMPLE_MS, type TraceCase, type TraceLevel } from "./trace-cost-gate.ts";
 
 const { values } = parseArgs({
   options: {
@@ -42,7 +42,8 @@ const { values } = parseArgs({
     offset: { type: "string" },
     steps: { type: "string" },
     flip: { type: "boolean", default: false },
-    sdk: { type: "boolean", default: false },
+    from: { type: "string" },
+    to: { type: "string" },
   },
 });
 const name = values.case as TraceCase | undefined;
@@ -53,7 +54,13 @@ if (name === undefined || !TRACE_CASES.includes(name)) throw new RangeError(`--c
 if (![round, offset, steps].every((value) => Number.isSafeInteger(value) && value >= 0) || steps < 1) {
   throw new RangeError("--round and --offset need a whole number of 0 or more, and --steps a whole number above 0.");
 }
-if (values.flip && values.sdk) throw new RangeError("Give --flip or --sdk, not the two.");
+const from = values.from as TraceLevel | undefined;
+const to = values.to as TraceLevel | undefined;
+if ((from === undefined) !== (to === undefined)) throw new RangeError("Give --from and --to together.");
+for (const level of [from, to]) {
+  if (level !== undefined && !TRACE_LEVELS.includes(level)) throw new RangeError(`A level is one of ${TRACE_LEVELS.join(", ")}, not ${String(level)}.`);
+}
+if (values.flip && from !== undefined) throw new RangeError("Give --flip or two levels, not the two.");
 
 /** An exporter that drops each span: the cost of the network is not a cost of this package. */
 const DROP: SpanExporter = {
@@ -61,9 +68,9 @@ const DROP: SpanExporter = {
   shutdown: async () => {},
 };
 
-/** The context of each sample: the root context, or with `--sdk` a context with an active span that records. */
+/** The context of each sample: the root context, or with two levels a context with an active span that records. */
 let active: Context = context.active();
-if (values.sdk) {
+if (from !== undefined) {
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   otelTrace.setGlobalTracerProvider(new TracerProvider({ spanProcessors: [new BatchSpanProcessor({ exporter: DROP })] }));
   active = otelTrace.setSpan(context.active(), otelTrace.getTracer("trace-cost").startSpan("sample"));
@@ -97,6 +104,40 @@ function flipTrace(): SqlTrace {
   };
 }
 
+/** The attributes of the span of `sqliteTrace()` for the statement of each case. The two cases read the same table. */
+const ATTRIBUTES: Attributes = {
+  "db.system.name": "sqlite",
+  "db.operation.name": "SELECT",
+  "db.collection.name": "events",
+  "db.query.summary": "SELECT events",
+};
+
+/** This function gives the trace of a level of `TRACE_LEVELS`, or `undefined` for the level `none`. */
+function levelTrace(level: TraceLevel): SqlTrace | undefined {
+  if (level === "none") return undefined;
+  if (level === "trace") return sqliteTrace();
+  const transactionOf: SqlTrace["transaction"] = (_facts, work) => work();
+  if (level === "call") return { statement: () => undefined, transaction: transactionOf };
+  const tracer = otelTrace.getTracer("trace-cost");
+  const options = level === "attributes" ? { kind: SpanKind.CLIENT, attributes: ATTRIBUTES } : { kind: SpanKind.CLIENT };
+  return {
+    statement() {
+      const parent = context.active();
+      if (otelTrace.getSpan(parent)?.isRecording() !== true || level === "check") return undefined;
+      const span = tracer.startSpan("SELECT events", options, parent);
+      return { end: () => span.end() };
+    },
+    transaction: transactionOf,
+  };
+}
+
+/** This function gives the trace of one source. */
+function traceFor(source: ChildSource): SqlTrace | undefined {
+  if (from !== undefined && to !== undefined) return levelTrace(source === "candidate" ? to : from);
+  if (source !== "candidate") return undefined;
+  return values.flip ? flipTrace() : sqliteTrace();
+}
+
 const folder = mkdtempSync(join(tmpdir(), "sqlite-trace-cost-"));
 const file = join(folder, "events.db");
 const writer = openDatabase(file);
@@ -122,7 +163,7 @@ const ORDERS: readonly (readonly ChildSource[])[] = [
 const connections = {} as Record<ChildSource, DatabaseSync>;
 const statements = {} as Record<ChildSource, StatementSync>;
 for (const source of ORDERS[round % ORDERS.length] ?? CHILD_SOURCES) {
-  const trace = source === "candidate" ? (values.flip ? flipTrace() : sqliteTrace()) : undefined;
+  const trace = traceFor(source);
   connections[source] = openDatabase(file, trace === undefined ? {} : { trace });
   statements[source] = connections[source].prepare(SQL[name]);
 }

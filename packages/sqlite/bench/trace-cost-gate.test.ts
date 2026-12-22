@@ -1,11 +1,28 @@
 // The read of the trace-cost gate, on seeded records with a known ratio. Each test is a probe of one class of bug: a
-// gate that passes a cost above the claim, a gate that blocks no cost, a margin above the claim, or records of one job
-// that go to another job.
+// gate that passes a cost above the claim, a gate that blocks no cost, a margin above the claim, records of one job
+// that go to another job, or an error line that gives the claim as a measure.
 
 import { firstArm, type PairedTime } from "@mark1russell7/rigor-bench";
 import { mulberry32, seedOf } from "@mark1russell7/rigor-generators";
 import { describe, expect, it } from "vitest";
-import { MIN_TRACE_JOBS, sdkCost, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, traceCostRead, traceJobs, traceMargin, type TraceRecordLine } from "./trace-cost-gate.ts";
+import {
+  MIN_TRACE_JOBS,
+  SDK_CLAIM_CASES,
+  SDK_STEPS,
+  sdkCost,
+  sdkMargins,
+  sdkRead,
+  TRACE_CASES,
+  TRACE_CLAIM,
+  TRACE_ROUNDS,
+  TRACE_SDK_ROUNDS,
+  traceCostRead,
+  traceJobs,
+  traceMargin,
+  verdictLine,
+  type SdkRecordLine,
+  type TraceRecordLine,
+} from "./trace-cost-gate.ts";
 
 /** This function gives the record lines of `jobs` jobs with the trace at `ratio`, and a noise of `noise` on a log scale. */
 function lines(jobs: number, ratio: number, noise: number, seed: string): TraceRecordLine[] {
@@ -65,20 +82,123 @@ describe("traceCostRead", () => {
   });
 });
 
+describe("verdictLine", () => {
+  const margin = traceMargin("1.0165");
+
+  it("gives no line for a verdict that passes", () => {
+    const read = traceCostRead(traceJobs(lines(MIN_TRACE_JOBS, 1, 0.002, "line pass")), margin);
+    expect(read.gate && verdictLine(read.gate, "cost", "trace / no trace")).toBeUndefined();
+  });
+
+  it("counts each case, and gives the measured ratios and the limit of each case that is beyond", () => {
+    const read = traceCostRead(traceJobs(lines(MIN_TRACE_JOBS, 1.1, 0, "line block")), margin);
+    const line = read.gate && verdictLine(read.gate, "cost", "trace / no trace");
+    expect(line?.level).toBe("error");
+    expect(line?.total).toBe(TRACE_CASES.length);
+    expect([...(line?.blocks.cases ?? [])].sort()).toEqual([...TRACE_CASES].sort());
+    expect(line?.text).toContain("block for 2 of 2 cases");
+    expect(line?.text).toContain("ratio trace / no trace");
+    for (const name of TRACE_CASES) expect(line?.text).toContain(`${name} measured 1.1000 over 5 jobs, limit 1.0165`);
+  });
+
+  it("leaves out the numbers of a case that passes, and tells a case with no measure", () => {
+    const one = lines(MIN_TRACE_JOBS, 1, 0, "line one").map((item) => (item.pair === "trace" && item.case === "get" ? { ...item, b: item.b * (item.job === "1" ? 1.2 : 1.1) } : item));
+    const read = traceCostRead(traceJobs(one), margin);
+    const line = read.gate && verdictLine(read.gate, "cost", "trace / no trace");
+    expect(line?.blocks.cases).toEqual(["get"]);
+    expect(line?.text).toContain("get measured 1.1000 to 1.2000 over 5 jobs, limit 1.0165");
+    expect(line?.text).not.toContain("all measured");
+    // With no A/A pair, the verdict has no measure
+    const none = traceCostRead(traceJobs(lines(MIN_TRACE_JOBS, 1, 0, "line none").filter((item) => item.pair === "trace")), margin);
+    const empty = none.gate && verdictLine(none.gate, "cost", "trace / no trace");
+    expect(empty?.outcome).toBe("no read");
+    expect(empty?.text).toContain("get has no measure, limit 1.0165");
+  });
+});
+
+/** This function gives the records with an SDK of `jobs` jobs. The function `ratioOf` gives the ratio of each step. */
+function sdkLines(jobs: number, ratioOf: (step: string) => number, noise: number, seed: string): SdkRecordLine[] {
+  const random = mulberry32(seedOf(seed));
+  const jitter = (): number => Math.exp((random() - 0.5) * 2 * noise);
+  const out: SdkRecordLine[] = [];
+  for (let job = 1; job <= jobs; job++) {
+    for (let round = 0; round < TRACE_SDK_ROUNDS; round++) {
+      const global = (job - 1) * TRACE_ROUNDS + round;
+      for (const { from, to, cases } of SDK_STEPS) {
+        for (const name of cases) {
+          const facts = { record: "sdk", job: String(job), from, to, calls: 2000, case: name, round: global, first: firstArm(global, TRACE_CASES.indexOf(name)) } as const;
+          out.push({ ...facts, pair: "trace", a: 10 * jitter(), b: 10 * ratioOf(`${from}>${to}`) * jitter() });
+          out.push({ ...facts, pair: "aa", a: 10 * jitter(), b: 10 * jitter() });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** The limits of the tests: a span has a large limit, and the own part of this package has a small limit. */
+const LIMITS = JSON.stringify({ "span get": 2.3, "span all": 1.7, "own get": 1.1, "own all": 1.1 });
+
 describe("sdkCost", () => {
-  it("gives the median ratio and the nanoseconds of a span for each case, and leaves out each other line", () => {
-    const lines = [
-      { record: "sdk", job: "1", case: "get", round: 0, first: "a", a: 10, b: 15, calls: 5000 },
-      { record: "sdk", job: "1", case: "get", round: 1, first: "b", a: 10, b: 16, calls: 5000 },
-      { record: "sdk", job: "2", case: "get", round: 2, first: "a", a: 10, b: 17, calls: 5000 },
-      { record: "sdk", job: "1", case: "all", round: 0, first: "a", a: 10, b: 12, calls: 1000 },
+  it("gives the median ratio and the nanoseconds of each step and case, and leaves out each other line", () => {
+    const base = { record: "sdk", job: "1", pair: "trace", from: "none", to: "trace", case: "get", first: "a", a: 10, calls: 5000 };
+    const records = [
+      { ...base, round: 0, b: 15 },
+      { ...base, round: 1, b: 16 },
+      { ...base, job: "2", round: 2, b: 17 },
+      { ...base, round: 0, case: "all", b: 12, calls: 1000 },
+      { ...base, round: 0, from: "check", to: "span", b: 11 },
+      { ...base, round: 0, pair: "aa", b: 99 },
+      { ...base, round: 3, a: 0, b: 1 },
+      { ...base, round: 3, from: "other", b: 99 },
       { record: "pair", job: "1", pair: "trace", case: "get", round: 0, first: "a", a: 10, b: 99 },
-      { record: "sdk", job: "1", case: "get", round: 3, first: "a", a: 0, b: 1, calls: 10 },
       null,
     ];
-    expect(sdkCost(lines)).toEqual([
-      { case: "get", ratio: 1.6, nanoseconds: 1200, rounds: 3 },
-      { case: "all", ratio: 1.2, nanoseconds: 2000, rounds: 1 },
+    expect(sdkCost(records)).toEqual([
+      { from: "none", to: "trace", case: "get", ratio: 1.6, nanoseconds: 1200, rounds: 3 },
+      { from: "none", to: "trace", case: "all", ratio: 1.2, nanoseconds: 2000, rounds: 1 },
+      { from: "check", to: "span", case: "get", ratio: 1.1, nanoseconds: 200, rounds: 1 },
     ]);
+  });
+});
+
+describe("sdkMargins", () => {
+  it("reads one ratio above 1 for each case, and refuses each other text", () => {
+    expect(sdkMargins(undefined)).toBeUndefined();
+    expect(sdkMargins(" ")).toBeUndefined();
+    expect(Object.keys(sdkMargins(LIMITS) ?? {}).sort()).toEqual([...SDK_CLAIM_CASES].sort());
+    expect(sdkMargins(LIMITS)?.["own get"]).toBeCloseTo(Math.log(1.1), 12);
+    const good = JSON.parse(LIMITS) as Record<string, unknown>;
+    const { "own all": _left, ...three } = good;
+    for (const bad of [three, { ...good, more: 2 }, { ...three, other: 1.1 }, { ...good, "own all": 1 }, { ...good, "own all": "1.1" }, null, 2]) {
+      expect(() => sdkMargins(JSON.stringify(bad))).toThrow(RangeError);
+    }
+    expect(() => sdkMargins("{")).toThrow(RangeError);
+  });
+});
+
+describe("sdkRead", () => {
+  const good = (step: string): number => (step === "none>trace" ? 1.75 : step === "attributes>trace" ? 1.03 : 1.2);
+
+  it("passes at the limits, and gives the run limit of each case with no limits", () => {
+    expect(sdkRead(sdkLines(MIN_TRACE_JOBS, (step) => (step === "none>trace" ? 1.5 : good(step)), 0.01, "sdk good"), sdkMargins(LIMITS)).gate?.outcome).toBe("pass");
+    const report = sdkRead(sdkLines(MIN_TRACE_JOBS, good, 0.01, "sdk report"), undefined);
+    expect(report.gate).toBeUndefined();
+    expect(Object.keys(report.derived).sort()).toEqual([...SDK_CLAIM_CASES].sort());
+    expect(report.derived["own get"]).toBeGreaterThan(1.03);
+    expect(report.derived["own get"]).toBeLessThan(1.06);
+    expect(sdkRead(sdkLines(MIN_TRACE_JOBS - 1, good, 0.01, "sdk four"), undefined).derived).toEqual({});
+  });
+
+  it("blocks more work of this package in a span, also when the full cost of the span is below its limit", () => {
+    const slow = sdkRead(sdkLines(MIN_TRACE_JOBS, (step) => (step === "attributes>trace" ? 1.2 : 1.5), 0.01, "sdk own"), sdkMargins(LIMITS));
+    expect(slow.gate?.outcome).toBe("block");
+    expect([...(slow.gate?.blocks ?? [])].sort()).toEqual(["own all", "own get"]);
+    expect(slow.gate && verdictLine(slow.gate, "cost", "of a step")?.text).toMatch(/own get measured 1\.\d{4} to 1\.\d{4} over 5 jobs, limit 1\.1000/);
+  });
+
+  it("blocks a span that costs more than its limit", () => {
+    const slow = sdkRead(sdkLines(MIN_TRACE_JOBS, (step) => (step === "none>trace" ? 2.6 : 1.03), 0.01, "sdk span"), sdkMargins(LIMITS));
+    expect([...(slow.gate?.blocks ?? [])].sort()).toEqual(["span all", "span get"]);
   });
 });
