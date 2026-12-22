@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
+import { startProcess } from "@mark1russell7/rigor-bench/fresh";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Checkpointed } from "./checkpoint.ts";
 import { setAutocheckpoint } from "./checkpoint.ts";
@@ -213,6 +214,26 @@ describe("the worker of checkpoints", () => {
     await expect(worker.round()).rejects.toThrow("ended");
     await expect(worker.pause()).rejects.toThrow("ended");
   });
+
+  it("does not stop the process when a stop comes directly after the start", async () => {
+    // A stop in the last part of the evaluation of the module of a worker can stop the whole process. Thus a child has the workers.
+    const script = [
+      'import { Worker } from "node:worker_threads";',
+      `const url = new URL("data:text/javascript," + encodeURIComponent(${JSON.stringify(checkpointSource())}));`,
+      "const workerData = { files: [], folders: [], everyMs: 1000000, behindPages: 1, slowMs: 1 };",
+      "for (let n = 0; n < 200; n += 1) {",
+      "  const worker = new Worker(url, { workerData, env: {}, execArgv: [], stdout: true, stderr: true });",
+      '  await new Promise((resolve) => worker.once("message", resolve));',
+      "  const until = performance.now() + (n % 20) * 0.02;",
+      "  while (performance.now() < until);",
+      "  await worker.terminate();",
+      "}",
+      'console.log("each worker ended");',
+    ].join("\n");
+    const exit = await startProcess([process.execPath, "--input-type=module", "--eval", script], { timeoutMs: 60_000, maxBuffer: 2 ** 20 });
+    expect(exit.stderr).toBe("");
+    expect(exit.stdout).toBe("each worker ended\n");
+  }, 70_000);
 
   it("refuses a pause after the stop or the end of the worker, also when an earlier pause is open", async () => {
     const stopped = startCheckpointWorker({ files: [], onNote: () => undefined });
