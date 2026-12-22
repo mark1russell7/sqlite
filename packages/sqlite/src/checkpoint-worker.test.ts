@@ -140,8 +140,11 @@ describe("the worker of checkpoints", () => {
   it("has a source that names the functions of this build, and the filter of the warning", () => {
     const source = checkpointSource();
     expect(source).toContain(`${checkpointRound.name}(data, ports, state)`);
-    expect(source).toContain('await import("node:sqlite")');
-    expect(source.indexOf("process.emitWarning =")).toBeLessThan(source.indexOf('import("node:sqlite")'));
+    const load = source.indexOf('process.getBuiltinModule("node:sqlite")');
+    expect(load).toBeGreaterThan(-1);
+    expect(source.indexOf("process.emitWarning =")).toBeLessThan(load);
+    // A module with an await at its top level can stop the process at a terminate, on Node.js 22.13
+    expect(source).not.toMatch(/\bawait\b/);
   });
 
   it("refuses a limit that is not a whole number of 1 or more", () => {

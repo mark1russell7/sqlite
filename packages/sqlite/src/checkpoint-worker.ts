@@ -326,7 +326,10 @@ export function checkpointWorker(data: CheckpointData, ports: CheckpointWorkerPo
 /**
  * This function gives the source of the worker: the functions of this module that the worker uses, as one JavaScript module.
  * The script starts each function by its name in this build, thus a bundle that changes a name gives a good script too.
- * The filter of the experimental warning is a copy of `isSqliteWarning`, and it goes on before the import of `node:sqlite`.
+ * The filter of the experimental warning is a copy of `isSqliteWarning`, and it goes on before the load of `node:sqlite`.
+ *
+ * The source has no `await` at its top level. On Node.js 22.13, a `terminate()` at the end of the evaluation of such a
+ * module can stop the whole process with a fault of V8.
  */
 export function checkpointSource(): string {
   return [
@@ -340,7 +343,7 @@ export function checkpointSource(): string {
     `  if (kind === "ExperimentalWarning" && String(text).startsWith(${JSON.stringify(SQLITE_WARNING)})) return;`,
     "  emitWarning.call(process, warning, ...rest);",
     "};",
-    'const sqlite = await import("node:sqlite");',
+    'const sqlite = process.getBuiltinModule("node:sqlite");',
     'const Open = typeof sqlite.Database === "function" ? sqlite.Database : sqlite.DatabaseSync;',
     // The first salt of the header of a WAL file: 4 bytes at the offset 16, big-endian.
     "const walSalt = (path) => {",

@@ -54,7 +54,7 @@ export interface WorkerInput {
  * The body of the script of the worker and of the child. Each prologue gives `input` and `send`. The script needs no
  * file next to this module, so it operates from the source, from the build and from a bundle. The filter of the
  * experimental warning is a copy of `isSqliteWarning`, because the worker and the child have their own `process`. The
- * filter goes on before the import of `node:sqlite`.
+ * filter goes on before the load of `node:sqlite`. The script has no `await` at its top level, as `checkpointSource`.
  */
 const CHECK_BODY = `const emitWarning = process.emitWarning;
 process.emitWarning = function (warning, ...rest) {
@@ -66,7 +66,7 @@ process.emitWarning = function (warning, ...rest) {
 };
 let db;
 try {
-  const sqlite = await import("node:sqlite");
+  const sqlite = process.getBuiltinModule("node:sqlite");
   const Database = typeof sqlite.Database === "function" ? sqlite.Database : sqlite.DatabaseSync;
   db = new Database(input.path, { readOnly: true });
   db.exec("PRAGMA busy_timeout = " + String(input.busyTimeoutMs));
