@@ -54,6 +54,10 @@ jobs:
         # 22.13 is the first Node.js with node:sqlite and no flag. Each Node.js brings its own SQLite.
         node: ["22.13", "24", "26"]
     steps:
+      # gates.yml starts this workflow when one of the two jobs has a changed input. The job that runs names the other one.
+      - name: The reason of a run with no power-cut test
+        if: ${{ github.event_name == 'pull_request' && !inputs.power && matrix.node == '26' }}
+        run: echo "The job power did not run. No input of the power-cut test changed." >> "$GITHUB_STEP_SUMMARY"
       # The env of a job has no runner context, so a step gives the path of the records to the later steps
       - name: The path of the records
         run: echo "CRASH_RECORDS=$RUNNER_TEMP/crash-records.jsonl" >> "$GITHUB_ENV"
@@ -95,6 +99,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: The reason of a run with no crash suite
+        if: ${{ github.event_name == 'pull_request' && !inputs.suite }}
+        run: echo "The job crash did not run. No input of the crash suite changed." >> "$GITHUB_STEP_SUMMARY"
       - name: The folder of the records
         run: echo "SQLITE_POWER_OUT=$RUNNER_TEMP/power-records" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

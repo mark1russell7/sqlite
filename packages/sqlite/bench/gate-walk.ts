@@ -156,7 +156,7 @@ const isFile = (root: string, path: string): boolean => !path.startsWith("..") &
 function sourceOf(root: string, path: string): string | undefined {
   if (path.split("/").includes("node_modules")) return undefined;
   const source = path.replace(/(^|\/)dist\//, "$1src/");
-  const typed = [".ts", ".tsx"].map((end) => source.replace(/\.js$/, end));
+  const typed = [".ts", ".tsx"].map((end) => source.replace(/\.js$/, () => end));
   const names = source === path ? [path, ...typed] : typed;
   return [...names, source.replace(/\.mjs$/, ".mts")].find((name) => (source === path || name !== path) && isFile(root, name));
 }
