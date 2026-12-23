@@ -29,7 +29,9 @@ export interface ProjectionOptions<D extends SqlConnection = SqlConnection> {
 
 /** The result of `ensureProjection`: true when the projection opened empty, and the version of the file before. */
 export interface Projected {
+  /** The value is `true` when the projection opened empty, because its version or its check was not correct. */
   readonly rebuilt: boolean;
+  /** The version of the projection in the file before the call. A new file has the version 0. */
   readonly from: number;
 }
 
