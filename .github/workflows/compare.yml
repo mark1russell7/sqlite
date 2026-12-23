@@ -25,9 +25,9 @@ on:
       os:
         description: The image of the runners.
         default: windows-2025
-  # The ruleset of main asks for the check "Compare OK", thus each pull request starts the workflow. The job changes skips
-  # the run of a pull request that does not change the bench.
-  pull_request:
+  # gates.yml calls this workflow on a pull request that changes an input of its programs
+  # (packages/sqlite/bench/gate-plan.ts).
+  workflow_call:
 
 permissions:
   contents: read
@@ -41,25 +41,7 @@ defaults:
     shell: bash
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      pull-requests: read
-    outputs:
-      match: ${{ steps.changes.outputs.match }}
-    steps:
-      - id: changes
-        uses: mark1russell7/template/.github/actions/changes@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
-        with:
-          paths: |
-            packages/sqlite/compare/**
-            pnpm-lock.yaml
-            .github/workflows/compare.yml
-
   plan:
-    needs: changes
-    if: needs.changes.outputs.match == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -166,10 +148,11 @@ jobs:
           overwrite: true
           retention-days: 90
 
+  # On a pull request, the job "Compare OK" of gates.yml gives the result.
   compare-ok:
     name: Compare OK
-    if: ${{ !cancelled() }}
-    needs: [changes, plan, compare]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    needs: [plan, compare]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}

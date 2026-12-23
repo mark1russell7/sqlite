@@ -28,9 +28,9 @@ on:
         default: "[1000, 10000, 100000, 1000000, 10000000]"
   schedule:
     - cron: "50 7 * * 3"
-  # Each pull request starts the workflow, thus the ruleset can ask for "Scale OK". The job changes skips the rungs of a
-  # pull request that does not change the package.
-  pull_request:
+  # gates.yml calls this workflow on a pull request that changes an input of its programs
+  # (packages/sqlite/bench/gate-plan.ts).
+  workflow_call:
 
 permissions:
   contents: read
@@ -44,28 +44,7 @@ defaults:
     shell: bash
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      pull-requests: read
-    outputs:
-      match: ${{ steps.changes.outputs.match }}
-    steps:
-      - id: changes
-        uses: mark1russell7/template/.github/actions/changes@7f9cc26fd0c61c13c0ab4d70aedb963a176d8d41 # main
-        with:
-          # A change of the source can change a growth, so it starts the bench too
-          paths: |
-            packages/sqlite/scale/**
-            packages/sqlite/src/**
-            packages/sqlite/package.json
-            pnpm-lock.yaml
-            .github/workflows/scale.yml
-
   plan:
-    needs: changes
-    if: needs.changes.outputs.match == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -141,8 +120,8 @@ jobs:
           retention-days: 90
 
   growth:
-    needs: [changes, plan, bench]
-    if: ${{ !cancelled() && needs.changes.outputs.match == 'true' }}
+    needs: [plan, bench]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -175,10 +154,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+  # On a pull request, the job "Scale OK" of gates.yml gives the result.
   scale-ok:
     name: Scale OK
-    if: ${{ !cancelled() }}
-    needs: [changes, plan, bench, growth]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    needs: [plan, bench, growth]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
