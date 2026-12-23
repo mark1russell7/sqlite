@@ -1,7 +1,7 @@
 // The spans of the entry `/otel`. Each test is a probe of one class of bug: a statement span that does not join the
 // active span, an attribute that holds a literal or a bound value, a fault with no kind, or a span with no parent.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StatementSync } from "node:sqlite";
@@ -219,5 +219,13 @@ describe("sqliteTrace on the global tracer provider", () => {
     expect(selects).toHaveLength(1);
     expect(parentOf(selects[0])).toBe(request?.spanContext().spanId);
     db.close();
+  });
+});
+
+describe("the peer range of otel-ts", () => {
+  it("accepts each version from 0.16.9 to 0.21", () => {
+    const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { peerDependencies: Record<string, string> };
+    // An update of the versions can narrow the range to one minor version. Then a program with another one gets an unmet peer.
+    expect(manifest.peerDependencies["@mark1russell7/otel-ts"]).toBe(">=0.16.9 <0.22.0");
   });
 });
