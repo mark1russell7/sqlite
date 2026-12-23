@@ -1,5 +1,11 @@
 # Changelog of @mark1russell7/sqlite
 
+## 0.10.7
+
+### Patch Changes
+
+- 8baea55: The fields of `Projected`, the result of `ensureProjection`, have a text each. A tool that is made from the types of the package shows these texts to its user. The behaviour does not change.
+
 ## 0.10.6
 
 ### Patch Changes
