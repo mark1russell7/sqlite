@@ -102,7 +102,7 @@
     }
   },
   "devDependencies": {
-    "@mark1russell7/cue": "^5.0.0",
+    "@mark1russell7/cue": "^6.0.0",
     "@mark1russell7/harness": "^0.16.5",
     "@mark1russell7/otel-ts": "^0.16.9",
     "@mark1russell7/package-id": "^0.1.4",
