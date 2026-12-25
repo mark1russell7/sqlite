@@ -43,7 +43,12 @@ async function durations(): Promise<{ attributes: Record<string, unknown>; count
     for (const metric of scope.metrics) {
       if (metric.descriptor.name !== CHECKPOINT_REQUEST_DURATION) continue;
       expect(metric.descriptor.unit).toBe("s");
-      for (const point of metric.dataPoints) points.push({ attributes: { ...point.attributes }, count: (point.value as { count: number }).count });
+      for (const point of metric.dataPoints) {
+        const { count, buckets } = point.value as { count: number; buckets: { boundaries: number[] } };
+        // The default limits of the SDK put each time below 5 seconds into one bucket
+        expect(buckets.boundaries.filter((limit) => limit < 1).length).toBeGreaterThan(4);
+        points.push({ attributes: { ...point.attributes }, count });
+      }
     }
   }
   return points;

@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -460,6 +460,15 @@ function highestPosition(db: DatabaseSync, table: string): number | undefined {
   return undefined;
 }
 
+/** The options of `snapshot`. */
+export interface SnapshotOptions {
+  /**
+   * This value is the mode of the file of the copy, for example `0o600` for owner-only rights. The file has the mode before
+   * the first byte of the copy. The default is the mode that SQLite gives. Windows does not use the mode.
+   */
+  readonly mode?: number | undefined;
+}
+
 /** The result of `snapshot`. */
 export interface Snapshot {
   /** This value is the path of the copy. */
@@ -477,10 +486,13 @@ export interface Snapshot {
  *
  * @param db - The connection of the database.
  * @param path - The path of the copy. A file at the path gets the new copy.
+ * @param options - The mode of the file of the copy.
  */
-export function snapshot(db: DatabaseSync, path: string): Snapshot {
+export function snapshot(db: DatabaseSync, path: string, options: SnapshotOptions = {}): Snapshot {
   const temporary = `${path}.${randomUUID().slice(0, 8)}.tmp`;
   try {
+    // VACUUM INTO writes into an empty file and keeps its mode
+    if (options.mode !== undefined) writeFileSync(temporary, "", { flag: "wx", mode: options.mode });
     db.prepare("VACUUM INTO ?").run(temporary);
     syncFile(temporary);
     renameSync(temporary, path);

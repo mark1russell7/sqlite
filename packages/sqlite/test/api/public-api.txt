@@ -13,6 +13,7 @@ type BackgroundCheckOptions: build/background-check.d.ts#BackgroundCheckOptions
 BrokenLogError: build/event-log.d.ts#BrokenLogError
 CHECKPOINT_EVERY_MS: build/checkpoint-worker.d.ts#CHECKPOINT_EVERY_MS
 CHECK_ISOLATIONS: build/background-check.d.ts#CHECK_ISOLATIONS
+type CheckDatabasesOptions: build/folder-copy.d.ts#CheckDatabasesOptions
 type CheckIsolation: build/background-check.d.ts#CheckIsolation
 type CheckedEventLog: build/checked-log.d.ts#CheckedEventLog
 type CheckedEventLogOptions: build/checked-log.d.ts#CheckedEventLogOptions
@@ -34,7 +35,9 @@ type ClearOptions: build/clear.d.ts#ClearOptions
 type ColumnDefinitions: build/migrate.d.ts#ColumnDefinitions
 type ConfinableDatabase: build/confine.d.ts#ConfinableDatabase
 ConfineUnavailableError: build/confine.d.ts#ConfineUnavailableError
+type CopyDatabasesOptions: build/folder-copy.d.ts#CopyDatabasesOptions
 DEFAULT_AUTOCHECKPOINT_PAGES: build/checkpoint-worker.d.ts#DEFAULT_AUTOCHECKPOINT_PAGES
+type DatabaseFacts: build/folder-facts.d.ts#DatabaseFacts
 EVENT_LOG_SCHEMA_VERSION: build/event-log.d.ts#EVENT_LOG_SCHEMA_VERSION
 type Equal: build/event-log.d.ts#Equal
 type EventLog: build/event-log.d.ts#EventLog
@@ -48,6 +51,8 @@ type FoldMark: build/fold-snapshot.d.ts#FoldMark
 type FoldRow: build/fold-snapshot.d.ts#FoldRow
 type FoldSnapshot: build/fold-snapshot.d.ts#FoldSnapshot
 type FoldSnapshotFile: build/fold-snapshot-file.d.ts#FoldSnapshotFile
+type FolderOperation: build/folder-facts.d.ts#FolderOperation
+type FolderTelemetry: build/folder-facts.d.ts#FolderTelemetry
 type Integrity: build/recovery.d.ts#Integrity
 IntegrityError: build/recovery.d.ts#IntegrityError
 type IntegrityOptions: build/recovery.d.ts#IntegrityOptions
@@ -88,6 +93,7 @@ type SalvageOptions: build/recovery.d.ts#SalvageOptions
 type Salvaged: build/recovery.d.ts#Salvaged
 SchemaError: build/schema.d.ts#SchemaError
 type Snapshot: build/recovery.d.ts#Snapshot
+type SnapshotOptions: build/recovery.d.ts#SnapshotOptions
 type SourcedStatement: build/statements.d.ts#SourcedStatement
 type SqlChanges: build/connection.d.ts#SqlChanges
 type SqlConnection: build/connection.d.ts#SqlConnection
@@ -123,12 +129,16 @@ type WasmDatabase: build/wasm.d.ts#WasmDatabase
 type WasmModule: build/wasm.d.ts#WasmModule
 type WasmStatement: build/wasm.d.ts#WasmStatement
 addMissingColumns: build/migrate.d.ts#addMissingColumns
+checkDatabases: build/folder-copy.d.ts#checkDatabases
 checkIntegrity: build/recovery.d.ts#checkIntegrity
 checkIntegrityInBackground: build/background-check.d.ts#checkIntegrityInBackground
 checkpoint: build/checkpoint.d.ts#checkpoint
 checkpointRound: build/checkpoint-worker.d.ts#checkpointRound
 clearDatabase: build/clear.d.ts#clearDatabase
 confineToFile: build/confine.d.ts#confineToFile
+copyDatabases: build/folder-copy.d.ts#copyDatabases
+databaseFacts: build/folder-copy.d.ts#databaseFacts
+databaseNames: build/folder-copy.d.ts#databaseNames
 eachStatement: build/statements.d.ts#eachStatement
 ensureProjection: build/projection.d.ts#ensureProjection
 eventLog: build/event-log.d.ts#eventLog
@@ -254,9 +264,12 @@ wasmConnection: build/wasm.d.ts#wasmConnection
 
 CHECKPOINT_REQUEST_DURATION: build/otel.d.ts#CHECKPOINT_REQUEST_DURATION
 CheckpointTelemetryOptions: build/otel.d.ts#CheckpointTelemetryOptions
+FOLDER_DATABASE_DURATION: build/otel.d.ts#FOLDER_DATABASE_DURATION
+FolderTelemetryOptions: build/otel.d.ts#FolderTelemetryOptions
 SQLITE_TRACER: build/otel.d.ts#SQLITE_TRACER
 SqliteTraceOptions: build/otel.d.ts#SqliteTraceOptions
 checkpointTelemetry: build/otel.d.ts#checkpointTelemetry
+folderTelemetry: build/otel.d.ts#folderTelemetry
 sqliteTrace: build/otel.d.ts#sqliteTrace
 
 ## ./tables (build/tables.d.ts): names
@@ -844,6 +857,46 @@ export interface MarkLog {
 ### build/fold-snapshot.d.ts#foldSnapshot
 export declare function foldSnapshot(db: SqlConnection): FoldSnapshot;
 
+### build/folder-copy.d.ts#CheckDatabasesOptions
+export interface CheckDatabasesOptions {
+  readonly telemetry?: FolderTelemetry | undefined;
+}
+
+### build/folder-copy.d.ts#CopyDatabasesOptions
+export interface CopyDatabasesOptions extends CheckDatabasesOptions {
+  readonly busyTimeoutMs?: number | undefined;
+}
+
+### build/folder-copy.d.ts#checkDatabases
+export declare function checkDatabases(folder: string, options?: CheckDatabasesOptions): DatabaseFacts[];
+
+### build/folder-copy.d.ts#copyDatabases
+export declare function copyDatabases(from: string, to: string, options?: CopyDatabasesOptions): DatabaseFacts[];
+
+### build/folder-copy.d.ts#databaseFacts
+export declare function databaseFacts(folder: string, name: string): DatabaseFacts;
+
+### build/folder-copy.d.ts#databaseNames
+export declare function databaseNames(folder: string): string[];
+
+### build/folder-facts.d.ts#DatabaseFacts
+export interface DatabaseFacts {
+  readonly name: string;
+  readonly bytes: number;
+  readonly problem: string | null;
+  readonly fault: SqliteFaultKind | null;
+  readonly rows: Readonly<Record<string, number>>;
+}
+
+### build/folder-facts.d.ts#FolderOperation
+export type FolderOperation = "copy" | "check";
+
+### build/folder-facts.d.ts#FolderTelemetry
+export interface FolderTelemetry {
+  folder(operation: FolderOperation, work: () => DatabaseFacts[]): DatabaseFacts[];
+  database(operation: FolderOperation, work: () => DatabaseFacts): DatabaseFacts;
+}
+
 ### build/index.d.ts#Migration
 export type Migration<D extends SqlConnection = DatabaseSync> = Migration$1<D>;
 
@@ -900,6 +953,12 @@ export interface CheckpointTelemetryOptions {
   readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
 }
 
+### build/otel.d.ts#FOLDER_DATABASE_DURATION
+export declare const FOLDER_DATABASE_DURATION = "sqlite.folder.database.duration";
+
+### build/otel.d.ts#FolderTelemetryOptions
+export type FolderTelemetryOptions = CheckpointTelemetryOptions;
+
 ### build/otel.d.ts#SQLITE_TRACER
 export declare const SQLITE_TRACER = "@mark1russell7/sqlite";
 
@@ -912,6 +971,9 @@ export interface SqliteTraceOptions {
 
 ### build/otel.d.ts#checkpointTelemetry
 export declare function checkpointTelemetry(options?: CheckpointTelemetryOptions): CheckpointTelemetry;
+
+### build/otel.d.ts#folderTelemetry
+export declare function folderTelemetry(options?: FolderTelemetryOptions): FolderTelemetry;
 
 ### build/otel.d.ts#sqliteTrace
 export declare function sqliteTrace(options?: SqliteTraceOptions): SqlTrace;
@@ -1001,6 +1063,11 @@ export interface Snapshot {
   readonly bytes: number;
 }
 
+### build/recovery.d.ts#SnapshotOptions
+export interface SnapshotOptions {
+  readonly mode?: number | undefined;
+}
+
 ### build/recovery.d.ts#checkIntegrity
 export declare function checkIntegrity(db: DatabaseSync, options?: IntegrityOptions): Integrity;
 
@@ -1014,7 +1081,7 @@ export declare function quarantine(path: string, options?: QuarantineOptions): Q
 export declare function salvageEventLog<E extends LogRecord>(source: string, target: EventLog<E>, options: SalvageOptions<E>): Salvaged;
 
 ### build/recovery.d.ts#snapshot
-export declare function snapshot(db: DatabaseSync, path: string): Snapshot;
+export declare function snapshot(db: DatabaseSync, path: string, options?: SnapshotOptions): Snapshot;
 
 ### build/schema.d.ts#Parse
 export type Parse<E> = ((value: unknown) => E) | StandardSchema<E>;

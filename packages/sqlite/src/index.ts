@@ -89,7 +89,17 @@ export {
   type SalvageOptions,
   type Salvaged,
   type Snapshot,
+  type SnapshotOptions,
 } from "./recovery.ts";
+export {
+  checkDatabases,
+  copyDatabases,
+  databaseFacts,
+  databaseNames,
+  type CheckDatabasesOptions,
+  type CopyDatabasesOptions,
+} from "./folder-copy.ts";
+export type { DatabaseFacts, FolderOperation, FolderTelemetry } from "./folder-facts.ts";
 export {
   listRecoveries,
   openCheckedEventLog,
