@@ -26,12 +26,12 @@ defaults:
 
 jobs:
   ci:
-    uses: mark1russell7/template/.github/workflows/reusable-ci.yml@c528052bed3c3abf4f7e9fe39cf212b6ca3946f9 # main
+    uses: mark1russell7/template/.github/workflows/reusable-ci.yml@de98e2dd929b496b1feee16b4b6af58faf970670 # main
 
   # The tests on Node.js 22.13, the first Node.js with node:sqlite and no flag.
   # The job ci runs the other scripts on Node.js 26.
   oldest-node:
-    uses: mark1russell7/template/.github/workflows/reusable-ci.yml@c528052bed3c3abf4f7e9fe39cf212b6ca3946f9 # main
+    uses: mark1russell7/template/.github/workflows/reusable-ci.yml@de98e2dd929b496b1feee16b4b6af58faf970670 # main
     with:
       node-versions: '["22.13"]'
       scripts: test
@@ -61,12 +61,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: mark1russell7/template/.github/actions/setup-pnpm@c528052bed3c3abf4f7e9fe39cf212b6ca3946f9 # main
+      - uses: mark1russell7/template/.github/actions/setup-pnpm@de98e2dd929b496b1feee16b4b6af58faf970670 # main
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: pnpm
-      - uses: mark1russell7/template/.github/actions/pnpm-install@c528052bed3c3abf4f7e9fe39cf212b6ca3946f9 # main
+      - uses: mark1russell7/template/.github/actions/pnpm-install@de98e2dd929b496b1feee16b4b6af58faf970670 # main
       # Just after a release of a package of the template, the registry can give 404 for its tarball for some minutes.
       # Then the step resets the tree and tries again. Each other fault fails the step at once.
       - name: pnpm package add (again after a registry lag)
@@ -81,7 +81,7 @@ jobs:
           done
           exit 1
       # The new package changes the lockfile
-      - uses: mark1russell7/template/.github/actions/pnpm-install@c528052bed3c3abf4f7e9fe39cf212b6ca3946f9 # main
+      - uses: mark1russell7/template/.github/actions/pnpm-install@de98e2dd929b496b1feee16b4b6af58faf970670 # main
         with:
           args: --no-frozen-lockfile
       - run: pnpm --filter "@template/$PACKAGE" typecheck
@@ -109,15 +109,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: mark1russell7/template/.github/actions/setup-pnpm@c528052bed3c3abf4f7e9fe39cf212b6ca3946f9 # main
+      - uses: mark1russell7/template/.github/actions/setup-pnpm@de98e2dd929b496b1feee16b4b6af58faf970670 # main
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: pnpm
-      - uses: mark1russell7/template/.github/actions/pnpm-install@c528052bed3c3abf4f7e9fe39cf212b6ca3946f9 # main
+      - uses: mark1russell7/template/.github/actions/pnpm-install@de98e2dd929b496b1feee16b4b6af58faf970670 # main
       - run: node scripts/stamp/main.ts stamp-demo --description "A repository of the stamp test." --ref HEAD --out "$DEMO"
       - name: The new repository installs
-        uses: mark1russell7/template/.github/actions/pnpm-install@c528052bed3c3abf4f7e9fe39cf212b6ca3946f9 # main
+        uses: mark1russell7/template/.github/actions/pnpm-install@de98e2dd929b496b1feee16b4b6af58faf970670 # main
         with:
           args: --no-frozen-lockfile
           working-directory: ${{ env.DEMO }}
@@ -145,7 +145,7 @@ jobs:
       # The same browser and the same check as reusable-pages.yml
       - name: Install the browser of the site check
         run: npm install --prefix "$RUNNER_TEMP/site-check-playwright" --no-save --no-package-lock --no-audit --no-fund playwright-core@1.64.1
-      - uses: mark1russell7/template/.github/actions/setup-playwright@c528052bed3c3abf4f7e9fe39cf212b6ca3946f9 # main
+      - uses: mark1russell7/template/.github/actions/setup-playwright@de98e2dd929b496b1feee16b4b6af58faf970670 # main
         with:
           command: ${{ runner.temp }}/site-check-playwright/node_modules/.bin/playwright-core
           browsers: chromium
@@ -155,7 +155,7 @@ jobs:
   # The site of .github/site.json: the build, the site check and the probe, with no deploy (CI.md of the
   # template, "The site config"). The Pages workflow deploys the same site from main.
   site:
-    uses: mark1russell7/template/.github/workflows/reusable-pages-check.yml@c528052bed3c3abf4f7e9fe39cf212b6ca3946f9 # main
+    uses: mark1russell7/template/.github/workflows/reusable-pages-check.yml@de98e2dd929b496b1feee16b4b6af58faf970670 # main
     permissions:
       contents: read
 
