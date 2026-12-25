@@ -4,7 +4,8 @@
  * gets an INTERNAL span, a duration metric and a log record. Each file of the request gets a child span. The copy and the
  * check of the databases of a folder get the same signals.
  *
- * The spans have the attributes of the database conventions. This entry is the only part of the package that imports `@opentelemetry/api` and `@mark1russell7/otel-ts`.
+ * The spans have the attributes of the database conventions. This entry is the only part of the package that imports
+ * `@opentelemetry/api` and `@mark1russell7/otel-ts`.
  *
  * @packageDocumentation
  */
@@ -229,6 +230,13 @@ export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
   };
 }
 
+/**
+ * The limits of the buckets of each duration histogram, in seconds. The first nine are the limits of the database
+ * conventions of OpenTelemetry. The last two are for a large file. The default limits of the SDK are for milliseconds, and
+ * they put each time below 5 seconds into one bucket.
+ */
+const DURATION_BUCKETS = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 60, 300];
+
 /** The name of the histogram of the time of each request to the worker of checkpoints, in seconds. */
 export const CHECKPOINT_REQUEST_DURATION = "sqlite.checkpoint.request.duration";
 
@@ -272,7 +280,11 @@ export interface CheckpointTelemetryOptions {
 export function checkpointTelemetry(options: CheckpointTelemetryOptions = {}): CheckpointTelemetry {
   const tracer = options.tracer ?? trace.getTracer(SQLITE_TRACER);
   const meter = (options.meterProvider ?? metrics.getMeterProvider()).getMeter(SQLITE_TRACER);
-  const duration = meter.createHistogram(CHECKPOINT_REQUEST_DURATION, { unit: "s", description: "The time of one request to the worker of checkpoints." });
+  const duration = meter.createHistogram(CHECKPOINT_REQUEST_DURATION, {
+    unit: "s",
+    description: "The time of one request to the worker of checkpoints.",
+    advice: { explicitBucketBoundaries: DURATION_BUCKETS },
+  });
   const log = diagnostics(SQLITE_TRACER, options.loggerProvider === undefined ? {} : { provider: options.loggerProvider });
   return {
     request(kind: CheckpointRequestKind) {
@@ -379,7 +391,11 @@ function problemType(facts: DatabaseFacts): string | undefined {
 export function folderTelemetry(options: FolderTelemetryOptions = {}): FolderTelemetry {
   const tracer = options.tracer ?? trace.getTracer(SQLITE_TRACER);
   const meter = (options.meterProvider ?? metrics.getMeterProvider()).getMeter(SQLITE_TRACER);
-  const duration = meter.createHistogram(FOLDER_DATABASE_DURATION, { unit: "s", description: "The time of the copy or the check of one database of a folder." });
+  const duration = meter.createHistogram(FOLDER_DATABASE_DURATION, {
+    unit: "s",
+    description: "The time of the copy or the check of one database of a folder.",
+    advice: { explicitBucketBoundaries: DURATION_BUCKETS },
+  });
   const log = diagnostics(SQLITE_TRACER, options.loggerProvider === undefined ? {} : { provider: options.loggerProvider });
 
   /** This function does the work in its span. `read` gives the facts of a result, and `end` gets them in the context of the span. */
