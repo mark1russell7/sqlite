@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
-import { checkDatabases, copyDatabases, type FolderTelemetry } from "./folder-copy.ts";
+import { checkDatabases, copyDatabases } from "./folder-copy.ts";
+import type { FolderTelemetry } from "./folder-facts.ts";
 import { FOLDER_DATABASE_DURATION, folderTelemetry } from "./otel.ts";
 
 const capture = captureTelemetry();

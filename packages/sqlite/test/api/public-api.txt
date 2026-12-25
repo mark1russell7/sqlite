@@ -37,7 +37,7 @@ type ConfinableDatabase: build/confine.d.ts#ConfinableDatabase
 ConfineUnavailableError: build/confine.d.ts#ConfineUnavailableError
 type CopyDatabasesOptions: build/folder-copy.d.ts#CopyDatabasesOptions
 DEFAULT_AUTOCHECKPOINT_PAGES: build/checkpoint-worker.d.ts#DEFAULT_AUTOCHECKPOINT_PAGES
-type DatabaseFacts: build/folder-copy.d.ts#DatabaseFacts
+type DatabaseFacts: build/folder-facts.d.ts#DatabaseFacts
 EVENT_LOG_SCHEMA_VERSION: build/event-log.d.ts#EVENT_LOG_SCHEMA_VERSION
 type Equal: build/event-log.d.ts#Equal
 type EventLog: build/event-log.d.ts#EventLog
@@ -51,8 +51,8 @@ type FoldMark: build/fold-snapshot.d.ts#FoldMark
 type FoldRow: build/fold-snapshot.d.ts#FoldRow
 type FoldSnapshot: build/fold-snapshot.d.ts#FoldSnapshot
 type FoldSnapshotFile: build/fold-snapshot-file.d.ts#FoldSnapshotFile
-type FolderOperation: build/folder-copy.d.ts#FolderOperation
-type FolderTelemetry: build/folder-copy.d.ts#FolderTelemetry
+type FolderOperation: build/folder-facts.d.ts#FolderOperation
+type FolderTelemetry: build/folder-facts.d.ts#FolderTelemetry
 type Integrity: build/recovery.d.ts#Integrity
 IntegrityError: build/recovery.d.ts#IntegrityError
 type IntegrityOptions: build/recovery.d.ts#IntegrityOptions
@@ -867,24 +867,6 @@ export interface CopyDatabasesOptions extends CheckDatabasesOptions {
   readonly busyTimeoutMs?: number | undefined;
 }
 
-### build/folder-copy.d.ts#DatabaseFacts
-export interface DatabaseFacts {
-  readonly name: string;
-  readonly bytes: number;
-  readonly problem: string | null;
-  readonly fault: SqliteFaultKind | null;
-  readonly rows: Readonly<Record<string, number>>;
-}
-
-### build/folder-copy.d.ts#FolderOperation
-export type FolderOperation = "copy" | "check";
-
-### build/folder-copy.d.ts#FolderTelemetry
-export interface FolderTelemetry {
-  folder(operation: FolderOperation, work: () => DatabaseFacts[]): DatabaseFacts[];
-  database(operation: FolderOperation, work: () => DatabaseFacts): DatabaseFacts;
-}
-
 ### build/folder-copy.d.ts#checkDatabases
 export declare function checkDatabases(folder: string, options?: CheckDatabasesOptions): DatabaseFacts[];
 
@@ -896,6 +878,24 @@ export declare function databaseFacts(folder: string, name: string): DatabaseFac
 
 ### build/folder-copy.d.ts#databaseNames
 export declare function databaseNames(folder: string): string[];
+
+### build/folder-facts.d.ts#DatabaseFacts
+export interface DatabaseFacts {
+  readonly name: string;
+  readonly bytes: number;
+  readonly problem: string | null;
+  readonly fault: SqliteFaultKind | null;
+  readonly rows: Readonly<Record<string, number>>;
+}
+
+### build/folder-facts.d.ts#FolderOperation
+export type FolderOperation = "copy" | "check";
+
+### build/folder-facts.d.ts#FolderTelemetry
+export interface FolderTelemetry {
+  folder(operation: FolderOperation, work: () => DatabaseFacts[]): DatabaseFacts[];
+  database(operation: FolderOperation, work: () => DatabaseFacts): DatabaseFacts;
+}
 
 ### build/index.d.ts#Migration
 export type Migration<D extends SqlConnection = DatabaseSync> = Migration$1<D>;

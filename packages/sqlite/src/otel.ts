@@ -27,7 +27,7 @@ import {
 } from "@opentelemetry/api";
 import type { CheckpointOutcome, CheckpointRequestKind, CheckpointTelemetry, LogStartOutcome } from "./checkpoint-worker.ts";
 import { sqliteFault } from "./faults.ts";
-import type { DatabaseFacts, FolderOperation, FolderTelemetry } from "./folder-copy.ts";
+import type { DatabaseFacts, FolderOperation, FolderTelemetry } from "./folder-facts.ts";
 import type { OperationFacts, OperationSpan, SqlTrace, StatementFacts, StatementSpan, TransactionFacts } from "./trace.ts";
 
 /** The name of the tracer of this package. */

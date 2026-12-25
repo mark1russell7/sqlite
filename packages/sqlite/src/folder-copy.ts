@@ -11,7 +11,8 @@
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { openDatabase } from "./database.ts";
-import { sqliteFault, type SqliteFaultKind } from "./faults.ts";
+import { sqliteFault } from "./faults.ts";
+import type { DatabaseFacts, FolderTelemetry } from "./folder-facts.ts";
 import { checkIntegrity, IntegrityError, messageOf, snapshot } from "./recovery.ts";
 
 /** The first bytes of each SQLite database that has a page. */
@@ -19,34 +20,6 @@ const MAGIC = Buffer.from("SQLite format 3\0", "latin1");
 
 /** The time in milliseconds that a copy waits for the lock of a different connection, when the options give none. */
 const COPY_BUSY_TIMEOUT_MS = 10_000;
-
-/** The facts of one database file of a folder. */
-export interface DatabaseFacts {
-  /** This value is the name of the file, with no folder. */
-  readonly name: string;
-  /** This value is the size of the file in bytes, with no WAL file. */
-  readonly bytes: number;
-  /** This text is the problem of the file, or `null` for a file that passed its check. */
-  readonly problem: string | null;
-  /** This value is the kind of the fault of SQLite, for example `corrupt`. It is `null` for a good file and for a problem that is not a fault of SQLite. */
-  readonly fault: SqliteFaultKind | null;
-  /** This value has the count of rows of each table, by the name of the table. It is empty for a file with a problem. */
-  readonly rows: Readonly<Record<string, number>>;
-}
-
-/** The work on the databases of a folder: a copy with its check, or a check only. */
-export type FolderOperation = "copy" | "check";
-
-/**
- * The telemetry of the work on a folder. This module has no import of OpenTelemetry. The function `folderTelemetry` of
- * the entry `@mark1russell7/sqlite/otel` gives one with spans, a duration metric and a log record.
- */
-export interface FolderTelemetry {
-  /** This function does the work on one folder, and gives its result. It throws the error of the work. */
-  folder(operation: FolderOperation, work: () => DatabaseFacts[]): DatabaseFacts[];
-  /** This function does the work on one database in the work on its folder, and gives its result. It throws the error of the work. */
-  database(operation: FolderOperation, work: () => DatabaseFacts): DatabaseFacts;
-}
 
 /** The options of `checkDatabases`. */
 export interface CheckDatabasesOptions {
