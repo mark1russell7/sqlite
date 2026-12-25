@@ -586,7 +586,9 @@ A power cut, a bad disk or a copy of an open file can break a file. These functi
 | `quarantine(path)` | It moves the file and its WAL, SHM and journal files into a new folder `<name>.broken-<time>`. |
 | `openOrQuarantine(path, open)` | It opens the file. When the file is broken, it moves the file into quarantine and opens an empty file. |
 | `salvageEventLog(source, log, { parse })` | It reads the readable events of a broken log, and appends them to a new log. The new log also gets the prunes and the redactions. |
-| `snapshot(db, path)` | It writes a consistent copy of an open database with `VACUUM INTO`, and then replaces the file at the path. |
+| `snapshot(db, path, { mode })` | It writes a consistent copy of an open database with `VACUUM INTO`, and then replaces the file at the path. With `mode`, for example `0o600`, the file has these rights before its first byte. |
+| `copyDatabases(from, to)` | It copies each database of a folder with `snapshot`, checks each copy, and gives its facts. |
+| `checkDatabases(folder)` | It checks each database of a folder, and gives its facts. |
 | `openCheckedEventLog(path, parse)` | It opens a log after a check of its file. It recovers a broken file in steps that a crash does not break. |
 | `listRecoveries(path)` | It gives each recovery of `openCheckedEventLog` from the records in the quarantine folders. |
 
@@ -697,6 +699,36 @@ for (const entry of listRecoveries("data/events.db")) {
 - The entries are in the sequence of `at`, and then of `id`. The option `folder` reads the quarantine folders of a different folder.
 - A folder with no record, or with a record that does not parse, gives an entry of the kind `no-read` with its `problem`. These entries go last.
 - A recovery that is not complete is not in the list. The next open completes it, and then the list has it.
+
+### The copy of a folder
+
+`copyDatabases` copies the databases of a folder while programs write to them. Use it to move the stores of a service to a different computer. `checkDatabases` reads the same facts again on the target:
+
+```ts
+import { checkDatabases, copyDatabases } from "@mark1russell7/sqlite";
+
+const sent = copyDatabases("data", "to-send");
+// Move the folder to-send to the different computer, and start the check there.
+const received = checkDatabases("received");
+```
+
+- The facts of a database are its `name`, its size in `bytes`, its `problem`, the `fault` kind and the count of `rows` of each table. The way was good when the two lists are equal.
+- The function finds a database by the first bytes of its file, not by its name. Thus it does not copy a settings file or a key from the same folder.
+- Each copy is one consistent state with the rows of the WAL file. The states of two databases can be from different times.
+- A new target folder and each copy have owner-only rights. A target folder that is there keeps its rights.
+- The copy replaces no file. When one name is in use in the target, the function throws before the first copy.
+- A copy that fails stops the function. The error names the database, and its `cause` is the error of SQLite.
+- A broken database gives a `problem` in the facts of `checkDatabases`, not an error.
+- The check also finds a last page that is cut. SQLite reads the lost bytes as zeros, and `PRAGMA integrity_check` tells no problem.
+- The two functions are synchronous, and they hold the event loop. Start them in a program of its own, not in a service.
+
+The option `telemetry` gives the work spans, a duration metric and a log record. `folderTelemetry()` of `@mark1russell7/sqlite/otel` makes it:
+
+- The span `folder copy` or `folder check` is a child of the active span. It has the count of files, their size and the count of problems.
+- Each database gets a child span with its size and its counts of tables and rows.
+- The histogram `sqlite.folder.database.duration` has the time of each database in seconds, with `db.operation.name`. A problem adds `error.type`.
+- A problem or an error sets the status ERROR and gives an error record. The `error.type` is the kind of the fault, for example `corrupt`, or the code of the file system, for example `ENOENT`.
+- No span, metric or log record holds a path, the name of a file or a table, or the message of a problem.
 
 ## The portable entry
 

@@ -1,9 +1,10 @@
 /**
  * The spans of a connection on the API of OpenTelemetry: a CLIENT span for each statement and for each transaction.
  * Each prune and each redaction of a log gets an INTERNAL span and a log record. Each request to the worker of checkpoints
- * gets an INTERNAL span, a duration metric and a log record. Each file of the request gets a child span. The spans have
- * the attributes of the database conventions. This entry is the only part of the package that imports
- * `@opentelemetry/api` and `@mark1russell7/otel-ts`.
+ * gets an INTERNAL span, a duration metric and a log record. Each file of the request gets a child span. The copy and the
+ * check of the databases of a folder get the same signals.
+ *
+ * The spans have the attributes of the database conventions. This entry is the only part of the package that imports `@opentelemetry/api` and `@mark1russell7/otel-ts`.
  *
  * @packageDocumentation
  */
@@ -25,6 +26,7 @@ import {
 } from "@opentelemetry/api";
 import type { CheckpointOutcome, CheckpointRequestKind, CheckpointTelemetry, LogStartOutcome } from "./checkpoint-worker.ts";
 import { sqliteFault } from "./faults.ts";
+import type { DatabaseFacts, FolderOperation, FolderTelemetry } from "./folder-copy.ts";
 import type { OperationFacts, OperationSpan, SqlTrace, StatementFacts, StatementSpan, TransactionFacts } from "./trace.ts";
 
 /** The name of the tracer of this package. */
@@ -332,4 +334,115 @@ function errorType(error: unknown): string {
   const fault = sqliteFault(error);
   if (fault !== undefined) return fault.kind;
   return error instanceof Error ? error.constructor.name || error.name : "_OTHER";
+}
+
+/** The name of the histogram of the time of the copy or the check of each database of a folder, in seconds. */
+export const FOLDER_DATABASE_DURATION = "sqlite.folder.database.duration";
+
+/** The options of `folderTelemetry`: the tracer, the meter provider and the logger provider. */
+export type FolderTelemetryOptions = CheckpointTelemetryOptions;
+
+/**
+ * This function gives the `error.type` of an error that stopped the work on a folder. A fault of SQLite gives its kind,
+ * and an error of the file system gives its code, for example `ENOENT`.
+ */
+function folderErrorType(error: unknown): string {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  return sqliteFault(error) === undefined && typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? code : errorType(error);
+}
+
+/** This function gives the `error.type` of the problem of a database, or `undefined` for a good database. */
+function problemType(facts: DatabaseFacts): string | undefined {
+  return facts.problem === null ? undefined : (facts.fault ?? "_OTHER");
+}
+
+/**
+ * This function gives the telemetry of the work on the databases of a folder, for the option `telemetry` of
+ * `copyDatabases` and `checkDatabases`.
+ *
+ * - The work on a folder gets an INTERNAL span, a child of the active span. The name is `folder copy` or `folder check`.
+ *   The attributes are `db.system.name` and `db.operation.name`. The result adds the count of files
+ *   `sqlite.folder.files`, their size `sqlite.folder.bytes` and the count of problems `sqlite.folder.problems`.
+ * - Each database gets a child span, for example `folder copy database`, with `sqlite.database.bytes`,
+ *   `sqlite.database.tables` and `sqlite.database.rows`.
+ * - A database with a problem sets the status ERROR on its span and on the span of the folder. An error that stops the
+ *   work does the same. The `error.type` is the kind of the fault of SQLite, for example `corrupt`. The span of the folder
+ *   has the kind of the first problem.
+ * - Each database adds its time in seconds to the histogram `FOLDER_DATABASE_DURATION`, with `db.system.name` and
+ *   `db.operation.name`. A database with a problem also has `error.type`.
+ * - The work on a folder emits one log record through `@mark1russell7/otel-ts/log` in the context of its span. The level is
+ *   INFO, and ERROR with the error record for a problem.
+ * - No span, metric or log record holds a path, the name of a file or a table, or the message of a problem.
+ *
+ * @param options - The tracer, the meter provider and the logger provider.
+ */
+export function folderTelemetry(options: FolderTelemetryOptions = {}): FolderTelemetry {
+  const tracer = options.tracer ?? trace.getTracer(SQLITE_TRACER);
+  const meter = (options.meterProvider ?? metrics.getMeterProvider()).getMeter(SQLITE_TRACER);
+  const duration = meter.createHistogram(FOLDER_DATABASE_DURATION, { unit: "s", description: "The time of the copy or the check of one database of a folder." });
+  const log = diagnostics(SQLITE_TRACER, options.loggerProvider === undefined ? {} : { provider: options.loggerProvider });
+
+  /** This function does the work in its span. `read` gives the facts of a result, and `end` gets them in the context of the span. */
+  const observed = <T>(name: string, base: Facts, work: () => T, read: (result: T) => FolderResult, end: (result: FolderResult) => void): T => {
+    const parent = context.active();
+    const span = tracer.startSpan(name, { kind: SpanKind.INTERNAL, attributes: base }, parent);
+    return context.with(trace.setSpan(parent, span), () => {
+      const close = (result: FolderResult): void => {
+        span.setAttributes(result.facts);
+        if (result.problem !== undefined) {
+          span.setAttribute("error.type", result.problem);
+          span.setStatus({ code: SpanStatusCode.ERROR, message: result.problem });
+        }
+        end(result);
+        span.end();
+      };
+      let result: T;
+      try {
+        result = work();
+      } catch (error) {
+        close({ facts: {}, problem: folderErrorType(error) });
+        throw error;
+      }
+      close(read(result));
+      return result;
+    });
+  };
+
+  return {
+    folder(operation: FolderOperation, work: () => DatabaseFacts[]): DatabaseFacts[] {
+      const name = `folder ${operation}`;
+      const base = { "db.system.name": "sqlite", "db.operation.name": operation };
+      const read = (databases: readonly DatabaseFacts[]): FolderResult => {
+        const problems = databases.map(problemType).filter((type) => type !== undefined);
+        const bytes = databases.reduce((sum, database) => sum + database.bytes, 0);
+        return { facts: { "sqlite.folder.files": databases.length, "sqlite.folder.bytes": bytes, "sqlite.folder.problems": problems.length }, problem: problems[0] };
+      };
+      return observed(name, base, work, read, ({ facts, problem }) => {
+        if (problem === undefined) return log.info(name, { ...base, ...facts });
+        // The error has no message of the problem, because a message can hold a path
+        log.error(`The work ${name} got a problem.`, new Error(`The work ${name} got the problem ${problem}.`), { ...base, ...facts, "error.type": problem });
+      });
+    },
+    database(operation: FolderOperation, work: () => DatabaseFacts): DatabaseFacts {
+      const base = { "db.system.name": "sqlite", "db.operation.name": operation };
+      const from = performance.now();
+      const read = (database: DatabaseFacts): FolderResult => {
+        const counts = Object.values(database.rows);
+        const rows = counts.reduce((sum, count) => sum + count, 0);
+        return { facts: { "sqlite.database.bytes": database.bytes, "sqlite.database.tables": counts.length, "sqlite.database.rows": rows }, problem: problemType(database) };
+      };
+      return observed(`folder ${operation} database`, base, work, read, ({ problem }) => {
+        duration.record((performance.now() - from) / 1000, problem === undefined ? base : { ...base, "error.type": problem });
+      });
+    },
+  };
+}
+
+/** The attributes of a span or a log record. */
+type Facts = Record<string, string | number | boolean>;
+
+/** The facts of the end of the work on a folder or a database, and the `error.type` of its problem. */
+interface FolderResult {
+  readonly facts: Facts;
+  readonly problem: string | undefined;
 }
