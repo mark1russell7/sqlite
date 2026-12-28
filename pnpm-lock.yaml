@@ -181,9 +181,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  archiver-utils>glob: ^15.0.0
-
 importers:
 
   .:
@@ -2991,8 +2988,8 @@ snapshots:
 
   '@mark1russell7/rigor-bench@0.3.38(esbuild@0.28.2)':
     dependencies:
-      '@mark1russell7/rigor-generators': 0.2.10
-      '@mark1russell7/rigor-statistics': 0.2.45
+      '@mark1russell7/rigor-generators': 0.2.13
+      '@mark1russell7/rigor-statistics': 0.2.50
       '@mark1russell7/text': 0.0.40
     optionalDependencies:
       esbuild: 0.28.2
