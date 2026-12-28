@@ -228,18 +228,18 @@ describe("verdictRecordCases", () => {
 const NODE_FLAGS = Number(process.versions.node.split(".")[0]) >= 23 ? [] : ["--experimental-strip-types"];
 
 /** This function starts the verdict of the script on record lines. It gives the exit code and the gate records that the script wrote. */
-function verdictRun(records: readonly unknown[], keep: boolean): { status: number | null; records: Record<string, GateRecord> } {
+function verdictRun(records: readonly unknown[], keep: boolean, end = ""): { status: number | null; records: Record<string, GateRecord> } {
   const root = mkdtempSync(join(tmpdir(), "trace-cost-"));
   try {
     const jobs = join(root, "jobs");
     mkdirSync(jobs);
-    writeFileSync(join(jobs, "records.jsonl"), records.map((record) => JSON.stringify(record)).join("\n"));
+    writeFileSync(join(jobs, "records.jsonl"), records.map((record) => JSON.stringify(record)).join("\n") + end);
     const env: NodeJS.ProcessEnv = { ...process.env, TRACE_MARGIN: "1.0165", TRACE_SDK_LIMITS: LIMITS };
     // The outcome of a seeded run does not go into the summary or the records of the job that runs this test.
     delete env["GITHUB_STEP_SUMMARY"];
     delete env["GATE_RECORD_DIR"];
     if (keep) env["GATE_RECORD_DIR"] = join(root, "gate-records");
-    const { status } = spawnSync(process.execPath, [...NODE_FLAGS, fileURLToPath(new URL("./trace-cost.ts", import.meta.url)), "verdict", jobs], { cwd: root, encoding: "utf8", env });
+    const { status } = spawnSync(process.execPath, [...NODE_FLAGS, fileURLToPath(new URL("./trace-cost.ts", import.meta.url)), "verdict", jobs], { cwd: root, encoding: "utf8", env, timeout: 60_000 });
     const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".json"));
     return { status, records: Object.fromEntries(files.map((name) => [basename(name, ".json"), readGateRecord(JSON.parse(readFileSync(join(root, name), "utf8")))])) };
   } finally {
@@ -247,7 +247,7 @@ function verdictRun(records: readonly unknown[], keep: boolean): { status: numbe
   }
 }
 
-describe("the gate records of the verdict", () => {
+describe("the gate records of the verdict", { timeout: 70_000 }, () => {
   const free = lines(MIN_TRACE_JOBS, 1, 0.002, "kept free");
   const sdkFree = sdkLines(MIN_TRACE_JOBS, (step) => (step === "none>trace" ? 1.5 : 1.03), 0.01, "kept sdk free");
 
@@ -269,6 +269,12 @@ describe("the gate records of the verdict", () => {
 
   it("keeps a no read when no job gave a record", () => {
     const { status, records } = verdictRun([], true);
+    expect(status).toBe(1);
+    expect(Object.fromEntries(Object.entries(records).map(([gate, record]) => [gate, record.outcome]))).toEqual({ "sqlite-sdk-cost": "no read", "sqlite-trace-cost": "no read" });
+  });
+
+  it("keeps a no read when a job stopped in the middle of a line", () => {
+    const { status, records } = verdictRun([...free, ...sdkFree], true, '\n{"record":"pa');
     expect(status).toBe(1);
     expect(Object.fromEntries(Object.entries(records).map(([gate, record]) => [gate, record.outcome]))).toEqual({ "sqlite-sdk-cost": "no read", "sqlite-trace-cost": "no read" });
   });

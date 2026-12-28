@@ -78,7 +78,8 @@ function linesIn(folder: string): unknown[] {
   return lines;
 }
 
-/** The id and the title of the gate of the cost with an SDK. */
+/** The id and the title of each gate. */
+const TRACE_GATE = { id: "sqlite-trace-cost", title: "sqlite trace cost with no SDK" } as const;
 const SDK_GATE = { id: "sqlite-sdk-cost", title: "sqlite span cost with an SDK" } as const;
 
 /** This function writes the record of a gate for a reader outside the job. A gate with no cases is a no read. */
@@ -123,7 +124,14 @@ function sdkVerdict(lines: readonly unknown[], summary: string | undefined): voi
 
 /** This function reads the jobs of a folder against the margin, prints the read and sets the exit code. */
 function verdict(folder: string): void {
-  const lines = linesIn(folder);
+  let lines: unknown[];
+  try {
+    lines = linesIn(folder);
+  } catch (error) {
+    // A job that stopped can leave half a line. The run then fails, and its records say no read.
+    for (const { id, title } of [TRACE_GATE, SDK_GATE]) keepRecord(id, title, []);
+    throw error;
+  }
   const jobs = traceJobs(lines);
   const margin = traceMargin(process.env["TRACE_MARGIN"]);
   const read = traceCostRead(jobs, margin);
@@ -146,7 +154,7 @@ function verdict(folder: string): void {
     }
     return;
   }
-  closeGate("sqlite-trace-cost", "gate", read.gate, "sqlite trace cost with no SDK", "trace / no trace");
+  closeGate(TRACE_GATE.id, "gate", read.gate, TRACE_GATE.title, "trace / no trace");
 }
 
 const [mode, first, second, third] = process.argv.slice(2);
