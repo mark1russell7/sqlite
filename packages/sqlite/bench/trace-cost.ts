@@ -18,7 +18,7 @@ import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { gateRecord, gateRunPlace, writeGateLine, writeGateRecord, type NotSlowerVerdict } from "@mark1russell7/rigor-bench";
+import { gateRecord, gateRunPlace, writeGateLine, writeGateRecord, type GateRecordCase, type NotSlowerVerdict } from "@mark1russell7/rigor-bench";
 import { benchEnv } from "@mark1russell7/rigor-bench/fresh";
 import { SDK_STEPS, sdkCost, sdkCostText, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine, verdictRecordCases } from "./trace-cost-gate.ts";
 
@@ -78,11 +78,19 @@ function linesIn(folder: string): unknown[] {
   return lines;
 }
 
+/** The id and the title of the gate of the cost with an SDK. */
+const SDK_GATE = { id: "sqlite-sdk-cost", title: "sqlite span cost with an SDK" } as const;
+
+/** This function writes the record of a gate for a reader outside the job. A gate with no cases is a no read. */
+function keepRecord(id: string, title: string, cases: readonly GateRecordCase[]): void {
+  writeGateRecord(gateRecord({ gate: id, title, enforced: true, at: new Date(), ...gateRunPlace(process.env), cases }));
+}
+
 /** This function prints a verdict, writes its gate line and its gate record, and sets the exit code. */
 function closeGate(id: string, name: string, gate: NotSlowerVerdict, title: string, ratio: string): void {
   for (const item of gate.cases) line(`${item.case}: ${item.outcome}. ${item.reason}`);
   writeGateLine(verdictLine(gate, title, ratio));
-  writeGateRecord(gateRecord({ gate: id, title, enforced: true, at: new Date(), ...gateRunPlace(process.env), cases: verdictRecordCases(gate) }));
+  keepRecord(id, title, verdictRecordCases(gate));
   line(`${name}: ${gate.outcome}. ${gate.reason}`);
   if (gate.outcome !== "pass") process.exitCode = 1;
 }
@@ -90,13 +98,18 @@ function closeGate(id: string, name: string, gate: NotSlowerVerdict, title: stri
 /** This function reads the cost with an SDK, prints it and sets the exit code. */
 function sdkVerdict(lines: readonly unknown[], summary: string | undefined): void {
   const costs = sdkCost(lines);
-  if (costs.length === 0) return;
+  const margins = sdkMargins(process.env["TRACE_SDK_LIMITS"]);
+  if (costs.length === 0) {
+    // The gate has limits and no measure, so its record is a no read. The jobs with no record block the gate of the trace.
+    if (margins !== undefined) keepRecord(SDK_GATE.id, SDK_GATE.title, []);
+    return;
+  }
   const rows = ["| Step | Case | Ratio | ns for each statement | Rounds |", "| --- | --- | --- | --- | --- |"];
   for (const item of costs) {
     line(JSON.stringify({ record: "sdk cost", ...item }));
     rows.push(`| ${item.from} to ${item.to} | ${item.case} | ${item.ratio.toFixed(4)} | ${item.nanoseconds.toFixed(0)} | ${item.rounds} |`);
   }
-  const read = sdkRead(lines, sdkMargins(process.env["TRACE_SDK_LIMITS"]));
+  const read = sdkRead(lines, margins);
   line(JSON.stringify({ record: "sdk run limit", derived: read.derived }));
   // A person reads the notice on the page of the run. A script reads it with one GraphQL request, with no log.
   line(`::notice title=sqlite span cost with an SDK::${sdkCostText(costs)}. The run limits of the jobs: ${JSON.stringify(read.derived)}.`);
@@ -105,7 +118,7 @@ function sdkVerdict(lines: readonly unknown[], summary: string | undefined): voi
     line("gate with an SDK: no limits, so the read only reports.");
     return;
   }
-  closeGate("sqlite-sdk-cost", "gate with an SDK", read.gate, "sqlite span cost with an SDK", "of the time with the trace over its base");
+  closeGate(SDK_GATE.id, "gate with an SDK", read.gate, SDK_GATE.title, "of the time with the trace over its base");
 }
 
 /** This function reads the jobs of a folder against the margin, prints the read and sets the exit code. */

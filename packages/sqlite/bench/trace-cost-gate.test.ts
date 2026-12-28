@@ -270,7 +270,7 @@ describe("the gate records of the verdict", () => {
   it("keeps a no read when no job gave a record", () => {
     const { status, records } = verdictRun([], true);
     expect(status).toBe(1);
-    expect(records["sqlite-trace-cost"]?.outcome).toBe("no read");
+    expect(Object.fromEntries(Object.entries(records).map(([gate, record]) => [gate, record.outcome]))).toEqual({ "sqlite-sdk-cost": "no read", "sqlite-trace-cost": "no read" });
   });
 
   it("writes no record without the folder", () => {
