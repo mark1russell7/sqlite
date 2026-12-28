@@ -1,0 +1,28 @@
+diff --git a/.github/workflows/trace-cost.yml b/.github/workflows/trace-cost.yml
+index 91ee216..fc1a58a 100644
+--- a/.github/workflows/trace-cost.yml
++++ b/.github/workflows/trace-cost.yml
+@@ -102,6 +102,10 @@ jobs:
+         with:
+           pattern: trace-cost-${{ github.run_id }}-${{ github.run_attempt }}-*
+           path: ${{ runner.temp }}/trace-cost
++      # The folder of the gate records (gate-run/1). The read below writes one record for each gate line
++      - uses: mark1russell7/template/.github/actions/gate-record@a55d71a690c38429fdaee0ec15e8863f1df45970 # main
++        with:
++          mode: start
+       - name: Read the cost of the trace over the five jobs
+         env:
+           # The margin is a ratio of times, trace over no trace, at most the claim 1.02. To set it again, empty
+@@ -117,6 +121,12 @@ jobs:
+           # and 1 % at 1.12. To set the limits again, empty TRACE_SDK_LIMITS and read the notice of the run.
+           TRACE_SDK_LIMITS: '{"span get":2.36,"span all":1.66,"own get":1.11,"own all":1.12}'
+         run: node packages/sqlite/bench/trace-cost.ts verdict "$RUNNER_TEMP/trace-cost"
++      # The records of the gates, kept as the artifact gate-run-trace-cost. A read of the speed gates finds it by this name
++      - uses: mark1russell7/template/.github/actions/gate-record@a55d71a690c38429fdaee0ec15e8863f1df45970 # main
++        if: always()
++        with:
++          mode: upload
++          name: trace-cost
+ 
+   # The summary of the gate. The marker gate: speed tells the tools that read the gates of a repository that this check is a
+   # speed gate. On a pull request, the job "Scale OK" of gates.yml gives the result.

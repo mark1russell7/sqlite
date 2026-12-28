@@ -2,7 +2,12 @@
 // gate that passes a cost above the claim, a gate that blocks no cost, a margin above the claim, records of one job
 // that go to another job, or an error line that gives the claim as a measure.
 
-import { firstArm, type PairedTime } from "@mark1russell7/rigor-bench";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { firstArm, readGateRecord, type GateRecord, type PairedTime } from "@mark1russell7/rigor-bench";
 import { mulberry32, seedOf } from "@mark1russell7/rigor-generators";
 import { describe, expect, it } from "vitest";
 import {
@@ -21,6 +26,7 @@ import {
   traceJobs,
   traceMargin,
   verdictLine,
+  verdictRecordCases,
   type SdkRecordLine,
   type TraceRecordLine,
 } from "./trace-cost-gate.ts";
@@ -202,5 +208,72 @@ describe("sdkRead", () => {
   it("blocks a span that costs more than its limit", () => {
     const slow = sdkRead(sdkLines(MIN_TRACE_JOBS, (step) => (step === "none>trace" ? 2.6 : 1.03), 0.01, "sdk span"), sdkMargins(LIMITS));
     expect([...(slow.gate?.blocks ?? [])].sort()).toEqual(["span all", "span get"]);
+  });
+});
+
+describe("verdictRecordCases", () => {
+  it("gives the ratio of the worst job and the limit of each case, and no value for a case with no measure", () => {
+    const margin = traceMargin("1.0165");
+    const one = lines(MIN_TRACE_JOBS, 1, 0, "record one").map((item) => (item.pair === "trace" && item.case === "get" ? { ...item, b: item.b * (item.job === "1" ? 1.2 : 1.1) } : item));
+    const cases = verdictRecordCases(traceCostRead(traceJobs(one), margin).gate!);
+    expect(cases.map((item) => [item.case, item.outcome, item.unit])).toEqual([["all", "within", "ratio"], ["get", "beyond", "ratio"]]);
+    expect(cases[1]?.value).toBeCloseTo(1.2, 9);
+    expect(cases[1]?.limit).toBeCloseTo(1.0165, 9);
+    const none = traceCostRead(traceJobs(lines(MIN_TRACE_JOBS, 1, 0, "record none").filter((item) => item.pair === "trace")), margin);
+    expect(verdictRecordCases(none.gate!).map((item) => [item.outcome, "value" in item])).toEqual([["cannot decide", false], ["cannot decide", false]]);
+  });
+});
+
+// Node.js 22 strips the types of TypeScript only with this flag
+const NODE_FLAGS = Number(process.versions.node.split(".")[0]) >= 23 ? [] : ["--experimental-strip-types"];
+
+/** This function starts the verdict of the script on record lines. It gives the exit code and the gate records that the script wrote. */
+function verdictRun(records: readonly unknown[], keep: boolean): { status: number | null; records: Record<string, GateRecord> } {
+  const root = mkdtempSync(join(tmpdir(), "trace-cost-"));
+  try {
+    const jobs = join(root, "jobs");
+    mkdirSync(jobs);
+    writeFileSync(join(jobs, "records.jsonl"), records.map((record) => JSON.stringify(record)).join("\n"));
+    const env: NodeJS.ProcessEnv = { ...process.env, TRACE_MARGIN: "1.0165", TRACE_SDK_LIMITS: LIMITS };
+    // The outcome of a seeded run does not go into the summary or the records of the job that runs this test.
+    delete env["GITHUB_STEP_SUMMARY"];
+    delete env["GATE_RECORD_DIR"];
+    if (keep) env["GATE_RECORD_DIR"] = join(root, "gate-records");
+    const { status } = spawnSync(process.execPath, [...NODE_FLAGS, fileURLToPath(new URL("./trace-cost.ts", import.meta.url)), "verdict", jobs], { cwd: root, encoding: "utf8", env });
+    const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".json"));
+    return { status, records: Object.fromEntries(files.map((name) => [basename(name, ".json"), readGateRecord(JSON.parse(readFileSync(join(root, name), "utf8")))])) };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+describe("the gate records of the verdict", () => {
+  const free = lines(MIN_TRACE_JOBS, 1, 0.002, "kept free");
+  const sdkFree = sdkLines(MIN_TRACE_JOBS, (step) => (step === "none>trace" ? 1.5 : 1.03), 0.01, "kept sdk free");
+
+  it("has one record for each gate, also for a pass", () => {
+    const { status, records } = verdictRun([...free, ...sdkFree], true);
+    expect(status).toBe(0);
+    expect(Object.keys(records).sort()).toEqual(["sqlite-sdk-cost", "sqlite-trace-cost"]);
+    for (const { outcome, enforced } of Object.values(records)) expect([outcome, enforced]).toEqual(["pass", true]);
+    expect(records["sqlite-trace-cost"]?.cases.map((item) => item.case)).toEqual([...TRACE_CASES].sort());
+    expect(records["sqlite-sdk-cost"]?.cases.map((item) => item.case)).toEqual([...SDK_CLAIM_CASES].sort());
+  });
+
+  it("keeps the record of a gate that blocks, and the run fails", () => {
+    const { status, records } = verdictRun([...lines(MIN_TRACE_JOBS, 1.1, 0.002, "kept slow"), ...sdkFree], true);
+    expect(status).toBe(1);
+    expect(records["sqlite-trace-cost"]?.outcome).toBe("block");
+    expect(records["sqlite-sdk-cost"]?.outcome).toBe("pass");
+  });
+
+  it("keeps a no read when no job gave a record", () => {
+    const { status, records } = verdictRun([], true);
+    expect(status).toBe(1);
+    expect(records["sqlite-trace-cost"]?.outcome).toBe("no read");
+  });
+
+  it("writes no record without the folder", () => {
+    expect(verdictRun(free, false)).toEqual({ status: 0, records: {} });
   });
 });

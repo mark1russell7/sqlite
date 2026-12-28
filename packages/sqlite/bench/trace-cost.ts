@@ -10,16 +10,17 @@
  * - `node bench/trace-cost.ts verdict <folder>` reads each `records.jsonl` in the folder and its folders. The margin
  *   comes from the variable `TRACE_MARGIN`, a ratio above 1 and at most the claim 1.02. Without it, the read only
  *   reports, and it prints the margin of 5 jobs or more. The limits with an SDK come from the variable
- *   `TRACE_SDK_LIMITS`, a JSON object with a ratio for each case of `SDK_CLAIM_CASES`.
+ *   `TRACE_SDK_LIMITS`, a JSON object with a ratio for each case of `SDK_CLAIM_CASES`. Each of the two gates writes its
+ *   gate record into the folder of the variable `GATE_RECORD_DIR`, also for a pass. Without the folder, it writes none.
  */
 import { execFile } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { writeGateLine } from "@mark1russell7/rigor-bench";
+import { gateRecord, gateRunPlace, writeGateLine, writeGateRecord, type NotSlowerVerdict } from "@mark1russell7/rigor-bench";
 import { benchEnv } from "@mark1russell7/rigor-bench/fresh";
-import { SDK_STEPS, sdkCost, sdkCostText, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine } from "./trace-cost-gate.ts";
+import { SDK_STEPS, sdkCost, sdkCostText, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine, verdictRecordCases } from "./trace-cost-gate.ts";
 
 const CHILD = fileURLToPath(new URL("./trace-cost-child.ts", import.meta.url));
 const run = promisify(execFile);
@@ -77,6 +78,15 @@ function linesIn(folder: string): unknown[] {
   return lines;
 }
 
+/** This function prints a verdict, writes its gate line and its gate record, and sets the exit code. */
+function closeGate(id: string, name: string, gate: NotSlowerVerdict, title: string, ratio: string): void {
+  for (const item of gate.cases) line(`${item.case}: ${item.outcome}. ${item.reason}`);
+  writeGateLine(verdictLine(gate, title, ratio));
+  writeGateRecord(gateRecord({ gate: id, title, enforced: true, at: new Date(), ...gateRunPlace(process.env), cases: verdictRecordCases(gate) }));
+  line(`${name}: ${gate.outcome}. ${gate.reason}`);
+  if (gate.outcome !== "pass") process.exitCode = 1;
+}
+
 /** This function reads the cost with an SDK, prints it and sets the exit code. */
 function sdkVerdict(lines: readonly unknown[], summary: string | undefined): void {
   const costs = sdkCost(lines);
@@ -95,10 +105,7 @@ function sdkVerdict(lines: readonly unknown[], summary: string | undefined): voi
     line("gate with an SDK: no limits, so the read only reports.");
     return;
   }
-  for (const item of read.gate.cases) line(`${item.case}: ${item.outcome}. ${item.reason}`);
-  writeGateLine(verdictLine(read.gate, "sqlite span cost with an SDK", "of the time with the trace over its base"));
-  line(`gate with an SDK: ${read.gate.outcome}. ${read.gate.reason}`);
-  if (read.gate.outcome !== "pass") process.exitCode = 1;
+  closeGate("sqlite-sdk-cost", "gate with an SDK", read.gate, "sqlite span cost with an SDK", "of the time with the trace over its base");
 }
 
 /** This function reads the jobs of a folder against the margin, prints the read and sets the exit code. */
@@ -126,10 +133,7 @@ function verdict(folder: string): void {
     }
     return;
   }
-  for (const item of read.gate.cases) line(`${item.case}: ${item.outcome}. ${item.reason}`);
-  writeGateLine(verdictLine(read.gate, "sqlite trace cost with no SDK", "trace / no trace"));
-  line(`gate: ${read.gate.outcome}. ${read.gate.reason}`);
-  if (read.gate.outcome !== "pass") process.exitCode = 1;
+  closeGate("sqlite-trace-cost", "gate", read.gate, "sqlite trace cost with no SDK", "trace / no trace");
 }
 
 const [mode, first, second, third] = process.argv.slice(2);
