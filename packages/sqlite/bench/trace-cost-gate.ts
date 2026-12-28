@@ -16,7 +16,7 @@
  * neighbour levels of `TRACE_LEVELS`, so the steps tell where the time of a span goes. Two of the steps have a limit of
  * their own (`SDK_CLAIMS`), and `sdkRead` gives their verdict.
  */
-import { caseRatios, gateLine, notSlowerVerdict, runLimit, type GateLine, type JobRecords, type NotSlowerVerdict, type PairedTime, type RunLimit } from "@mark1russell7/rigor-bench";
+import { caseRatios, gateLine, notSlowerVerdict, runLimit, type GateLine, type GateRecordCase, type JobRecords, type NotSlowerVerdict, type PairedTime, type RunLimit } from "@mark1russell7/rigor-bench";
 import { median } from "@mark1russell7/rigor-statistics";
 
 /** The cases of the gate: a point read by the key, and a range read of 10 rows. */
@@ -297,6 +297,22 @@ export function sdkRead(lines: readonly unknown[], margins: Readonly<Record<stri
   return { derived, gate };
 }
 
+/** This function gives the measured ratio of a case in each job that has rounds. */
+function jobRatios(item: NotSlowerVerdict["cases"][number]): number[] {
+  return item.jobs.flatMap((job) => (job.rounds > 0 && job.centre !== undefined ? [Math.exp(job.centre)] : []));
+}
+
+/**
+ * This function gives the cases of the gate record of a verdict. The value is the ratio of the worst job, and the limit is
+ * the margin as a ratio. A case with no measure has no value.
+ */
+export function verdictRecordCases(gate: NotSlowerVerdict): GateRecordCase[] {
+  return gate.cases.map((item) => {
+    const ratios = jobRatios(item);
+    return { case: item.case, outcome: item.outcome, ...(ratios.length === 0 ? {} : { value: Math.max(...ratios) }), limit: Math.exp(item.margin), unit: "ratio" };
+  });
+}
+
 /**
  * This function gives the error line of a verdict, or `undefined` for a verdict that passes. The line has the outcome of
  * each case, and its reason has the measured ratios and the limit of each case that did not pass.
@@ -307,7 +323,7 @@ export function sdkRead(lines: readonly unknown[], margins: Readonly<Record<stri
 export function verdictLine(gate: NotSlowerVerdict, title: string, ratio: string): GateLine | undefined {
   const failed = gate.cases.filter((item) => item.outcome !== "within");
   const texts = failed.map((item) => {
-    const ratios = item.jobs.flatMap((job) => (job.rounds > 0 && job.centre !== undefined ? [Math.exp(job.centre)] : []));
+    const ratios = jobRatios(item);
     const limit = `limit ${Math.exp(item.margin).toFixed(4)}`;
     if (ratios.length === 0) return `${item.case} has no measure, ${limit}`;
     const [low, high] = [Math.min(...ratios).toFixed(4), Math.max(...ratios).toFixed(4)];

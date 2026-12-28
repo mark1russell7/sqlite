@@ -273,8 +273,8 @@ importers:
         specifier: ^0.1.4
         version: 0.1.4(@opentelemetry/context-async-hooks@3.2.0(@opentelemetry/api@1.10.0))(@opentelemetry/core@3.2.0(@opentelemetry/api@1.10.0))(@opentelemetry/instrumentation@0.303.0(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(@opentelemetry/resources@3.2.0(@opentelemetry/api@1.10.0))(@opentelemetry/sdk-logs@3.2.0(@opentelemetry/api@1.10.0))(@opentelemetry/sdk-metrics@3.2.0(@opentelemetry/api@1.10.0))(@opentelemetry/sdk-node@0.303.0(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(@opentelemetry/sdk-trace@3.2.0(@opentelemetry/api@1.10.0))(@opentelemetry/semantic-conventions@1.45.0)(zod@4.6.7)
       '@mark1russell7/rigor-bench':
-        specifier: ^0.2.52
-        version: 0.2.66(esbuild@0.28.2)
+        specifier: ^0.3.38
+        version: 0.3.38(esbuild@0.28.2)
       '@mark1russell7/rigor-chaos':
         specifier: ^0.3.3
         version: 0.3.6
@@ -819,6 +819,16 @@ packages:
 
   '@mark1russell7/rigor-bench@0.2.66':
     resolution: {integrity: sha512-XwPHNYTFZPo/rA8K3jQ2wQYxXSmO82tPWPxefaBh26DvG1tJKGl/V/wo1QqliWcH5l7rlV/G8Cw51iLHwMbzWg==}
+    engines: {node: '>=22'}
+    hasBin: true
+    peerDependencies:
+      esbuild: ^0.28.2
+    peerDependenciesMeta:
+      esbuild:
+        optional: true
+
+  '@mark1russell7/rigor-bench@0.3.38':
+    resolution: {integrity: sha512-7M1kI0NAVXRaWTKIykzqiqRKRpShr+BhNKKo56xOWoDO1RhgU72lfqGO/4OhHEeR/DQIFfZkzYcVu4Xr9mgcZw==}
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
@@ -2976,6 +2986,14 @@ snapshots:
       '@mark1russell7/rigor-generators': 0.2.13
       '@mark1russell7/rigor-statistics': 0.2.50
       '@mark1russell7/text': 0.0.13
+    optionalDependencies:
+      esbuild: 0.28.2
+
+  '@mark1russell7/rigor-bench@0.3.38(esbuild@0.28.2)':
+    dependencies:
+      '@mark1russell7/rigor-generators': 0.2.10
+      '@mark1russell7/rigor-statistics': 0.2.45
+      '@mark1russell7/text': 0.0.40
     optionalDependencies:
       esbuild: 0.28.2
 
