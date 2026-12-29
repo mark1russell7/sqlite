@@ -7,7 +7,7 @@ import { parseAst } from "vitest/node";
 // This gate reads the source of the tests. Each call that gives such a promise must reach the test function.
 
 /** The count of these calls in this package. A change that adds a property can raise it. */
-const FLOOR = 13;
+const FLOOR = 14;
 
 interface Node {
   readonly type: string;
