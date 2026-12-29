@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gateLine, gateRecord, gateRunPlace, writeGateLine, writeGateRecord, type GateRecordCase, type NotSlowerVerdict } from "@mark1russell7/rigor-bench";
 import { benchEnv } from "@mark1russell7/rigor-bench/fresh";
-import { CHECKPOINT_CLAIM, checkpointRead, SDK_STEPS, sdkCost, sdkCostText, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine, verdictRecordCases } from "./trace-cost-gate.ts";
+import { CHECKPOINT_CLAIM, checkpointRead, type CheckpointRead, SDK_STEPS, sdkCost, sdkCostText, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine, verdictRecordCases } from "./trace-cost-gate.ts";
 
 const CHILD = fileURLToPath(new URL("./trace-cost-child.ts", import.meta.url));
 const CHECKPOINT_CHILD = fileURLToPath(new URL("./checkpoint-cost-child.ts", import.meta.url));
@@ -128,11 +128,23 @@ function sdkVerdict(lines: readonly unknown[], summary: string | undefined): voi
 }
 
 /** This function reads the share of the signals in a round of the worker of checkpoints, prints it and sets the exit code. */
-function checkpointVerdict(lines: readonly unknown[], summary: string | undefined): void {
+function checkpointVerdict(lines: readonly unknown[], jobs: readonly string[], summary: string | undefined): void {
   const { id, title } = CHECKPOINT_GATE;
-  const read = checkpointRead(lines);
-  // A job whose child fails stops with an error, so its run is red. No record is thus a no read here.
-  if (read === undefined) return keepRecord(id, title, []);
+  let read: CheckpointRead | undefined;
+  let why = "a job gave no record of the worker of checkpoints";
+  try {
+    read = checkpointRead(lines, jobs);
+  } catch (error) {
+    // A bad record of this gate does not stop the other gates of the run
+    why = String(error);
+  }
+  if (read === undefined) {
+    // A gate with no measure is not a pass
+    line(`::error title=${title}::No read: ${why}.`);
+    keepRecord(id, title, []);
+    process.exitCode = 1;
+    return;
+  }
   const percent = (share: number): string => `${(share * 100).toFixed(2)} %`;
   const text = `the signals take ${read.shares.map(({ job, share }) => `${percent(share)} (job ${job})`).join(", ")} of a round. The limit is ${percent(CHECKPOINT_CLAIM)}`;
   line(`checkpoint round: ${read.gate.outcome}. In a process with no SDK, ${text}.`);
@@ -162,7 +174,7 @@ function verdict(folder: string): void {
     rows.push(`| ${item.job} | ${item.case} | ${item.ratio.toFixed(4)} | ${item.aaRatio?.toFixed(4) ?? "none"} | ${item.rounds} |`);
   }
   sdkVerdict(lines, summary);
-  checkpointVerdict(lines, summary);
+  checkpointVerdict(lines, jobs.map(({ job }) => job), summary);
   const derived = read.derived === undefined ? undefined : Math.exp(read.derived.limit);
   line(JSON.stringify({ record: "run limit", jobs: jobs.length, derived: read.derived, ratio: derived }));
   if (summary !== undefined) appendFileSync(summary, `${rows.join("\n")}\n\nThe run limit of ${jobs.length} jobs: ${derived?.toFixed(4) ?? "none (fewer than 5 jobs)"}. The claim: at most ${TRACE_CLAIM}.\n\n`);

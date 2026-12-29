@@ -1,0 +1,23 @@
+diff --git a/.github/workflows/trace-cost.yml b/.github/workflows/trace-cost.yml
+index 8ad6ebf..c97ec75 100644
+--- a/.github/workflows/trace-cost.yml
++++ b/.github/workflows/trace-cost.yml
+@@ -11,6 +11,9 @@
+ # The same jobs measure a statement with an SDK, step by step: the call, the check, the span, its attributes and the part
+ # of this package. The verdict holds the whole span and the part of this package to TRACE_SDK_LIMITS.
+ #
++# The same jobs measure the share of checkpointTelemetry() in a round of the worker of checkpoints, with no SDK. The
++# verdict holds the share of each job below 1 % (CHECKPOINT_CLAIM), and a job with no such record blocks.
++#
+ # gates.yml calls this workflow on a pull request that is ready, and the check Scale OK of the ruleset needs its result. A
+ # push or a release does not repeat it. The schedule runs it on main each week, because a new Node.js can change the cost.
+ name: Trace cost
+@@ -26,7 +29,7 @@ on:
+         description: The count of rounds of each job, an even number. Each round starts one child for each case.
+         default: "48"
+       flip:
+-        description: The trace of the candidate waits a tenth of the time of a read at each statement. The gate must then block.
++        description: The trace of the candidate waits a tenth of the time of a read at each statement, and each checkpoint request waits a tenth of a round. The two gates must then block.
+         type: boolean
+         default: false
+   schedule:

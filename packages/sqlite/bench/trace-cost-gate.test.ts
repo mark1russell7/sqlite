@@ -219,16 +219,17 @@ const checkpointLines = (...shares: number[]): CheckpointRecordLine[] => shares.
 
 describe("checkpointRead", () => {
   it("passes shares below the claim, and blocks one job at the claim or above it", () => {
-    const good = checkpointRead([...checkpointLines(0.002, 0.004), { record: "env", job: "1" }, null]);
+    const good = checkpointRead([...checkpointLines(0.002, 0.004), { record: "env", job: "1" }, null], ["1", "2"]);
     expect(good?.gate).toMatchObject({ case: "round", outcome: "within", limit: CHECKPOINT_CLAIM });
     expect(good?.gate.value).toBeCloseTo(0.004, 12);
     expect(good?.shares.map(({ job }) => job)).toEqual(["1", "2"]);
-    for (const share of [CHECKPOINT_CLAIM * 1.001, 0.1]) expect(checkpointRead(checkpointLines(0.002, share, 0.002))?.gate.outcome).toBe("beyond");
+    for (const share of [CHECKPOINT_CLAIM * 1.001, 0.1]) expect(checkpointRead(checkpointLines(0.002, share, 0.002), [])?.gate.outcome).toBe("beyond");
   });
 
-  it("gives no read with no record, and refuses a time that is not above 0", () => {
-    expect(checkpointRead(lines(1, 1, 0, "no checkpoint"))).toBeUndefined();
-    for (const bad of [{ signalMs: 0 }, { roundMs: Number.NaN }, { roundMs: undefined }]) expect(() => checkpointRead([{ ...checkpointLines(0.002)[0], ...bad }])).toThrow(RangeError);
+  it("gives no read with no record or with a job that has no record, and refuses a time that is not above 0", () => {
+    expect(checkpointRead(lines(1, 1, 0, "no checkpoint"), [])).toBeUndefined();
+    expect(checkpointRead(checkpointLines(0.002, 0.002), ["1", "2", "3"])).toBeUndefined();
+    for (const bad of [{ signalMs: 0 }, { roundMs: Number.NaN }, { roundMs: undefined }]) expect(() => checkpointRead([{ ...checkpointLines(0.002)[0], ...bad }], [])).toThrow(RangeError);
   });
 });
 
@@ -271,9 +272,10 @@ function verdictRun(records: readonly unknown[], keep: boolean, end = ""): { sta
 describe("the gate records of the verdict", { timeout: 70_000 }, () => {
   const free = lines(MIN_TRACE_JOBS, 1, 0.002, "kept free");
   const sdkFree = sdkLines(MIN_TRACE_JOBS, (step) => (step === "none>trace" ? 1.5 : 1.03), 0.01, "kept sdk free");
+  const checkpointFree = checkpointLines(...Array.from({ length: MIN_TRACE_JOBS }, () => 0.003));
 
   it("has one record for each gate, also for a pass", () => {
-    const { status, records } = verdictRun([...free, ...sdkFree, ...checkpointLines(0.002, 0.003)], true);
+    const { status, records } = verdictRun([...free, ...sdkFree, ...checkpointFree], true);
     expect(status).toBe(0);
     expect(Object.keys(records).sort()).toEqual(["sqlite-checkpoint-cost", "sqlite-sdk-cost", "sqlite-trace-cost"]);
     for (const { outcome, enforced } of Object.values(records)) expect([outcome, enforced]).toEqual(["pass", true]);
@@ -282,17 +284,26 @@ describe("the gate records of the verdict", { timeout: 70_000 }, () => {
   });
 
   it("keeps the record of a gate that blocks, and the run fails", () => {
-    const { status, records } = verdictRun([...lines(MIN_TRACE_JOBS, 1.1, 0.002, "kept slow"), ...sdkFree], true);
+    const { status, records } = verdictRun([...lines(MIN_TRACE_JOBS, 1.1, 0.002, "kept slow"), ...sdkFree, ...checkpointFree], true);
     expect(status).toBe(1);
     expect(records["sqlite-trace-cost"]?.outcome).toBe("block");
     expect(records["sqlite-sdk-cost"]?.outcome).toBe("pass");
   });
 
   it("keeps the record of the worker of checkpoints that blocks, and the run fails for it alone", () => {
-    const { status, records } = verdictRun([...free, ...sdkFree, ...checkpointLines(0.002, 0.1)], true);
+    const { status, records } = verdictRun([...free, ...sdkFree, ...checkpointFree.slice(1), { ...checkpointFree[0], signalMs: 0.02 }], true);
     expect(status).toBe(1);
     expect(records["sqlite-checkpoint-cost"]).toMatchObject({ outcome: "block", enforced: true });
     expect(records["sqlite-trace-cost"]?.outcome).toBe("pass");
+  });
+
+  it.each([
+    ["one job has no record of it", checkpointFree.slice(1)],
+    ["one record of it has no time", [...checkpointFree.slice(1), { ...checkpointFree[0], roundMs: undefined }]],
+  ])("keeps a no read of the worker of checkpoints and fails when %s, and the other gates keep their records", (_name, checkpoints) => {
+    const { status, records } = verdictRun([...free, ...sdkFree, ...checkpoints], true);
+    expect(status).toBe(1);
+    expect(Object.fromEntries(Object.entries(records).map(([gate, record]) => [gate, record.outcome]))).toEqual({ "sqlite-checkpoint-cost": "no read", "sqlite-sdk-cost": "pass", "sqlite-trace-cost": "pass" });
   });
 
   it("keeps a no read when no job gave a record", () => {
@@ -308,6 +319,6 @@ describe("the gate records of the verdict", { timeout: 70_000 }, () => {
   });
 
   it("writes no record without the folder", () => {
-    expect(verdictRun(free, false)).toEqual({ status: 0, records: {} });
+    expect(verdictRun([...free, ...checkpointFree], false)).toEqual({ status: 0, records: {} });
   });
 });

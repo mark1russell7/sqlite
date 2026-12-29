@@ -331,16 +331,17 @@ function isCheckpointLine(line: unknown): line is CheckpointRecordLine {
 
 /**
  * This function gives the share of the signals in a round for each job, and the verdict of the worst job. It gives
- * `undefined` when no line is a record of the worker of checkpoints.
+ * `undefined` when no line is a record of the worker of checkpoints, or when one of `jobs` has no such record.
  *
+ * @param jobs - The names of the jobs that measured the trace. Each of them also measures the worker of checkpoints.
  * @throws RangeError for a record with a time that is not a number above 0. Such a time gives no share.
  */
-export function checkpointRead(lines: readonly unknown[]): CheckpointRead | undefined {
+export function checkpointRead(lines: readonly unknown[], jobs: readonly string[]): CheckpointRead | undefined {
   const shares = lines.filter(isCheckpointLine).map(({ job, roundMs, signalMs }) => {
     if (![roundMs, signalMs].every((ms) => Number.isFinite(ms) && ms > 0)) throw new RangeError(`The job ${job} gave the times ${roundMs} and ${signalMs}. Each time is a number above 0.`);
     return { job, share: signalMs / roundMs };
   });
-  if (shares.length === 0) return undefined;
+  if (shares.length === 0 || jobs.some((name) => !shares.some(({ job }) => job === name))) return undefined;
   const value = Math.max(...shares.map(({ share }) => share));
   return { shares, gate: { case: "round", outcome: value < CHECKPOINT_CLAIM ? "within" : "beyond", value, limit: CHECKPOINT_CLAIM, unit: "ratio" } };
 }

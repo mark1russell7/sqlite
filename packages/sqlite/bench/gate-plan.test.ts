@@ -27,7 +27,7 @@ describe("the gates that a change starts", () => {
   it.each([
     ["crash", ["crash/crash.test.ts", "crash/writer.ts", "crash/shared.ts", "src/event-log.ts", "src/wasm.ts", "vitest.crash.config.ts", "package.json"]],
     ["power", ["power/power.test.ts", "power/subject/writer.mts", "power/subject/check.mts", "power/subject/protocol.ts", "src/otel.ts", "vitest.power.config.ts", "package.json"]],
-    ["trace", ["bench/trace-cost.ts", "bench/trace-cost-child.ts", "bench/checkpoint-cost-child.ts", "bench/trace-cost-gate.ts", "src/trace.ts", "src/otel.ts", "src/database.ts", "src/transaction.ts"]],
+    ["trace", ["bench/trace-cost.ts", "bench/trace-cost-child.ts", "bench/checkpoint-cost-child.ts", "bench/trace-cost-gate.ts", "src/trace.ts", "src/otel.ts", "src/database.ts", "src/transaction.ts", "src/checkpoint-worker.ts", "src/checkpoint.ts"]],
     ["scale", ["scale/run.ts", "scale/arm.ts", "scale/growth.ts", "scale/limits.ts", "scale/verdict.ts", "src/event-log.ts", "src/checkpoint-worker.ts"]],
     ["compare", ["compare/run.ts", "compare/arm.ts", "compare/stores.ts", "compare/crash.ts", "compare/writer.ts", "compare/writers.ts"]],
   ])("start %s for its workflow, its programs and their imports", (id, files) => {
