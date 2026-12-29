@@ -11,7 +11,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, findPackageJSON } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,6 +92,14 @@ function importsOf(text: string): string[] {
   return [...found].map((match) => match[1] ?? match[2] ?? match[3] ?? "").filter((name) => !name.startsWith("node:"));
 }
 
+/** This function gives the version of the installed package of a specifier. It throws when the package has none. */
+function versionOf(specifier: string): string {
+  const manifest = findPackageJSON(specifier, import.meta.url);
+  const { version } = (manifest === undefined ? {} : JSON.parse(readFileSync(manifest, "utf8"))) as { version?: string };
+  if (version === undefined) throw new Error(`The package of ${specifier} has no version.`);
+  return version;
+}
+
 /**
  * This function builds the folder of the subject: the modules of `src` but the tests, the conformance suite (it
  * imports `fast-check`) and the entry `otel.ts` (it imports `@opentelemetry/api`). Then it adds the files of `subject`
@@ -109,7 +117,10 @@ function subjectFolder(): string {
   };
   const relative = (name: string): boolean => name.startsWith(".");
   const resolve = createRequire(import.meta.url).resolve;
-  /** This function adds one entry of a package: its file, the files that it imports with a relative path, and a manifest. */
+  /**
+   * This function adds one entry of a package: its file, the files that it imports with a relative path, and a manifest.
+   * The manifest has the version of the installed package, because the harness writes that version in each record.
+   */
   const addEntry = (specifier: string): void => {
     const [scope = "", name = "", ...rest] = specifier.split("/");
     const to = join(folder, "node_modules", scope, name);
@@ -124,7 +135,8 @@ function subjectFolder(): string {
       }
     }
     const entry = `./${basename(files[0] as string)}`;
-    writeFileSync(join(to, "package.json"), `${JSON.stringify({ name: `${scope}/${name}`, private: true, type: "module", exports: { [[".", ...rest].join("/")]: entry } })}\n`);
+    const version = versionOf(specifier);
+    writeFileSync(join(to, "package.json"), `${JSON.stringify({ name: `${scope}/${name}`, version, private: true, type: "module", exports: { [[".", ...rest].join("/")]: entry } })}\n`);
   };
   mkdirSync(join(folder, "src"));
   for (const name of readdirSync(join(PACKAGE, "src"))) {
@@ -151,6 +163,15 @@ afterAll(() => {
 });
 
 describe("the subject of the power-cut test, on this computer", () => {
+  it("has a manifest with the version of each package, because the harness refuses a package with no version", () => {
+    for (const specifier of [STOP_POINT, VERSION_ORDER]) {
+      const name = specifier.split("/").slice(0, 2).join("/");
+      const manifest = JSON.parse(readFileSync(join(subject, "node_modules", name, "package.json"), "utf8")) as { version?: string };
+      expect(manifest.version, name).toMatch(/^\d+\.\d+\.\d+/);
+      expect(manifest.version, name).toBe(versionOf(specifier));
+    }
+  });
+
   const node = (script: string, cwd: string, env: Readonly<Record<string, string>>): string =>
     execFileSync(process.execPath, [...NODE, join(subject, "power", "subject", script)], { cwd, env: { ...process.env, ...env }, encoding: "utf8" });
 
