@@ -3,7 +3,7 @@
 // position two times, a redacted event keeps its id and its position, and each prune leaves a record.
 import { seedOf } from "@mark1russell7/rigor-generators";
 import { runModel, step, type Step } from "@mark1russell7/rigor-testkit/model";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { LogRecord, PruneRecord, Redaction } from "./event-log.ts";
 import { openEventLog, type EventLogFile } from "./event-log-file.ts";
@@ -145,8 +145,8 @@ function check(sut: Sut, model: Model): void {
 }
 
 describe("the prune and the redaction of a log, against a model", () => {
-  it("keeps the head, gives no position two times, keeps each redacted id and position, and records each prune", () => {
-    runModel<Sut, Model>({
+  it("keeps the head, gives no position two times, keeps each redacted id and position, and records each prune", async () => {
+    await runModel<Sut, Model>({
       create: () => ({ sut: openEventLog(":memory:", parse), model: { head: 0, given: new Set(), rows: new Map(), low: new Map(), lowAll: undefined, prunes: 0 } }),
       steps: fc.oneof({ arbitrary: appendStep, weight: 5 }, { arbitrary: pruneStep, weight: 2 }, { arbitrary: redactStep, weight: 1 }),
       check,

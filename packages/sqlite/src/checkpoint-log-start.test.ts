@@ -4,7 +4,7 @@
 // connection.
 import { seedOf } from "@mark1russell7/rigor-generators";
 import { runModel, step, type Step } from "@mark1russell7/rigor-testkit/model";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -311,8 +311,8 @@ const lockStep = fc.constant(
 );
 
 describe("the log start in random sequences of writes, copies and log starts", () => {
-  it("starts the log on the connection of the log start each time, and the main write never after a log start", () => {
-    runModel<Sut, Model>({
+  it("starts the log on the connection of the log start each time, and the main write never after a log start", async () => {
+    await runModel<Sut, Model>({
       create: () => {
         const path = join(folder(), "store.sqlite");
         const main = mainConnection(path);

@@ -1,6 +1,6 @@
 // The one suite of the portable entry for each adapter: node:sqlite, SQLite in WebAssembly and sql.js. A test file of an
 // adapter calls `describePortable`. This file is not a test file, so vitest does not run it alone.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   addMissingColumns,
@@ -200,7 +200,7 @@ export function describePortable(name: string, open: () => ClosableConnection): 
       });
     });
 
-    it("follows the join laws of a grow-only set", () => {
+    it("follows the join laws of a grow-only set", async () => {
       /** This function gives the set of the events that the batches leave in a new log. */
       const setOf = (...batches: readonly (readonly Fact[])[]): string[] =>
         withDb((db) => {
@@ -208,7 +208,7 @@ export function describePortable(name: string, open: () => ClosableConnection): 
           for (const batch of batches) log.appendAll(batch);
           return [...log.read()].map((event) => JSON.stringify(event)).sort();
         });
-      fc.assert(
+      await fc.assert(
         fc.property(facts, facts, facts, (a, b, c) => {
           expect(setOf(a, a)).toEqual(setOf(a));
           expect(setOf(a, b)).toEqual(setOf(b, a));
