@@ -46,11 +46,13 @@ type EventLogFileOptions: .#EventLogFileOptions
 type EventLogOptions: .#EventLogOptions
 FOLD_SNAPSHOT_PART: .#FOLD_SNAPSHOT_PART
 FOLD_SNAPSHOT_SCHEMA_VERSION: .#FOLD_SNAPSHOT_SCHEMA_VERSION
+type FileCopy: .#FileCopy
 type FoldKey: .#FoldKey
 type FoldMark: .#FoldMark
 type FoldRow: .#FoldRow
 type FoldSnapshot: .#FoldSnapshot
 type FoldSnapshotFile: .#FoldSnapshotFile
+type FolderCopy: .#FolderCopy
 type FolderOperation: .#FolderOperation
 type FolderTelemetry: .#FolderTelemetry
 type Integrity: .#Integrity
@@ -137,6 +139,7 @@ checkpointRound: .#checkpointRound
 clearDatabase: .#clearDatabase
 confineToFile: .#confineToFile
 copyDatabases: .#copyDatabases
+copyFolder: .#copyFolder
 databaseFacts: .#databaseFacts
 databaseNames: .#databaseNames
 eachStatement: .#eachStatement
@@ -265,6 +268,7 @@ wasmConnection: .#wasmConnection
 CHECKPOINT_REQUEST_DURATION: ./otel#CHECKPOINT_REQUEST_DURATION
 CheckpointTelemetryOptions: ./otel#CheckpointTelemetryOptions
 FOLDER_DATABASE_DURATION: ./otel#FOLDER_DATABASE_DURATION
+FOLDER_FILE_DURATION: ./otel#FOLDER_FILE_DURATION
 FolderTelemetryOptions: ./otel#FolderTelemetryOptions
 SQLITE_TRACER: ./otel#SQLITE_TRACER
 SqliteTraceOptions: ./otel#SqliteTraceOptions
@@ -579,6 +583,12 @@ export declare const FOLD_SNAPSHOT_PART = "fold-snapshot";
 ### .#FOLD_SNAPSHOT_SCHEMA_VERSION
 export declare const FOLD_SNAPSHOT_SCHEMA_VERSION = 1;
 
+### .#FileCopy
+export interface FileCopy extends DatabaseFacts {
+  readonly kind: "database" | "file";
+  readonly code: string | null;
+}
+
 ### .#FoldKey
 export interface FoldKey {
   readonly version: number;
@@ -612,6 +622,13 @@ export interface FoldSnapshotFile extends FoldSnapshot {
   close(): void;
 }
 
+### .#FolderCopy
+export interface FolderCopy {
+  readonly ok: boolean;
+  readonly files: readonly FileCopy[];
+  readonly skipped: readonly string[];
+}
+
 ### .#FolderOperation
 export type FolderOperation = "copy" | "check";
 
@@ -619,6 +636,7 @@ export type FolderOperation = "copy" | "check";
 export interface FolderTelemetry {
   folder(operation: FolderOperation, work: () => DatabaseFacts[]): DatabaseFacts[];
   database(operation: FolderOperation, work: () => DatabaseFacts): DatabaseFacts;
+  file?(operation: FolderOperation, work: () => FileCopy): FileCopy;
 }
 
 ### .#Integrity
@@ -1138,6 +1156,9 @@ export declare function confineToFile(db: DatabaseSync | ConfinableDatabase): vo
 ### .#copyDatabases
 export declare function copyDatabases(from: string, to: string, options?: CopyDatabasesOptions): DatabaseFacts[];
 
+### .#copyFolder
+export declare function copyFolder(from: string, to: string, options?: CopyDatabasesOptions): FolderCopy;
+
 ### .#databaseFacts
 export declare function databaseFacts(folder: string, name: string): DatabaseFacts;
 
@@ -1241,6 +1262,9 @@ export interface CheckpointTelemetryOptions {
 
 ### ./otel#FOLDER_DATABASE_DURATION
 export declare const FOLDER_DATABASE_DURATION = "sqlite.folder.database.duration";
+
+### ./otel#FOLDER_FILE_DURATION
+export declare const FOLDER_FILE_DURATION = "sqlite.folder.file.duration";
 
 ### ./otel#FolderTelemetryOptions
 export type FolderTelemetryOptions = CheckpointTelemetryOptions;

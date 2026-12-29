@@ -20,6 +20,24 @@ export interface DatabaseFacts {
   readonly rows: Readonly<Record<string, number>>;
 }
 
+/** The record of one file in the result of `copyFolder`. */
+export interface FileCopy extends DatabaseFacts {
+  /** This value is `database` for a SQLite database, and `file` for each other file. A `file` has no `rows`. */
+  readonly kind: "database" | "file";
+  /** This value is the code of an error of the file system, for example `EACCES`, or `null`. */
+  readonly code: string | null;
+}
+
+/** The result of `copyFolder`. */
+export interface FolderCopy {
+  /** This value is true when each file has a good copy in the target. */
+  readonly ok: boolean;
+  /** This list has one record for each file, in alphabetical sequence. A record with a problem has no file in the target. */
+  readonly files: readonly FileCopy[];
+  /** These names are the entries that are not files, for example a folder or a link. The copy does not take them. */
+  readonly skipped: readonly string[];
+}
+
 /** The work on the databases of a folder: a copy with its check, or a check only. */
 export type FolderOperation = "copy" | "check";
 
@@ -32,4 +50,6 @@ export interface FolderTelemetry {
   folder(operation: FolderOperation, work: () => DatabaseFacts[]): DatabaseFacts[];
   /** This function does the work on one database in the work on its folder, and gives its result. It throws the error of the work. */
   database(operation: FolderOperation, work: () => DatabaseFacts): DatabaseFacts;
+  /** This function does the work on one file that is not a database, and gives its result. With no such function, the work has no telemetry of its own. */
+  file?(operation: FolderOperation, work: () => FileCopy): FileCopy;
 }

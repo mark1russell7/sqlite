@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
 import { checkDatabases, copyDatabases } from "./folder-copy.ts";
 import type { FolderTelemetry } from "./folder-facts.ts";
-import { FOLDER_DATABASE_DURATION, folderTelemetry } from "./otel.ts";
+import { copyFolder } from "./folder-files.ts";
+import { FOLDER_DATABASE_DURATION, FOLDER_FILE_DURATION, folderTelemetry } from "./otel.ts";
 
 const capture = captureTelemetry();
 const tracer = capture.tracerProvider.getTracer("test");
@@ -51,13 +52,13 @@ const telemetry = (): FolderTelemetry => folderTelemetry({ tracer, meterProvider
 
 const byName = (spans: readonly ReadableSpan[], name: string): ReadableSpan[] => spans.filter((span) => span.name === name);
 
-/** This function gives the points of the duration histogram: their attributes and their count of records. */
-async function durations(): Promise<{ attributes: Record<string, unknown>; count: number }[]> {
+/** This function gives the points of a duration histogram: their attributes and their count of records. */
+async function durations(name = FOLDER_DATABASE_DURATION): Promise<{ attributes: Record<string, unknown>; count: number }[]> {
   const { resourceMetrics } = await capture.metricReader.collect();
   const points: { attributes: Record<string, unknown>; count: number }[] = [];
   for (const { metrics } of resourceMetrics.scopeMetrics) {
     for (const metric of metrics) {
-      if (metric.descriptor.name !== FOLDER_DATABASE_DURATION) continue;
+      if (metric.descriptor.name !== name) continue;
       expect(metric.descriptor.unit).toBe("s");
       for (const point of metric.dataPoints) {
         const { count, buckets } = point.value as { count: number; buckets: { boundaries: number[] } };
@@ -143,6 +144,48 @@ describe("the telemetry of a folder of databases", () => {
     expect(["folder copy", "folder check"].map((name) => byName(spans, name)[0]?.attributes["error.type"])).toEqual(["not-a-database", "ENOENT"]);
     expect(byName(spans, "folder copy database").map((span) => span.attributes["error.type"])).toEqual([undefined, undefined, "not-a-database"]);
     expect((await capture.logRecords()).map((record) => record.severityText)).toEqual(["ERROR", "ERROR"]);
+    await expectNoNames();
+  });
+
+  it("gives each file of copyFolder a child span and a duration, and shows a file that fails", async () => {
+    const from = source();
+    writeFileSync(join(from, "secret-c.db"), `SQLite format 3\0${"no page ".repeat(1000)}`);
+    writeFileSync(join(from, "secret-settings.json"), "{}\n");
+    const { ok, files } = copyFolder(from, join(folder(), "copy"), { telemetry: telemetry() });
+    expect(ok).toBe(false);
+    const base = { "db.system.name": "sqlite", "db.operation.name": "copy" };
+    const spans = await capture.spans();
+    const [copy] = byName(spans, "folder copy");
+    expect(copy?.status).toEqual({ code: SpanStatusCode.ERROR, message: "not-a-database" });
+    const bytes = files.reduce((sum, one) => sum + one.bytes, 0);
+    expect(copy?.attributes).toMatchObject({ "sqlite.folder.files": 4, "sqlite.folder.bytes": bytes, "sqlite.folder.problems": 1 });
+    expect(byName(spans, "folder copy database").map((span) => span.attributes["error.type"])).toEqual([undefined, undefined, "not-a-database"]);
+    const [file, ...others] = byName(spans, "folder copy file");
+    expect(others).toEqual([]);
+    expect(file?.parentSpanContext?.spanId).toBe(copy?.spanContext().spanId);
+    expect(file?.attributes).toEqual({ ...base, "sqlite.file.bytes": 3 });
+    expect(await durations(FOLDER_FILE_DURATION)).toEqual([{ attributes: base, count: 1 }]);
+    expect((await capture.logRecords()).map((record) => record.severityText)).toEqual(["ERROR"]);
+    await expectNoNames();
+  });
+
+  it("gives the code of the file system to a file that does not open", async () => {
+    const from = folder();
+    writeFileSync(join(from, "secret.txt"), "text");
+    const real = telemetry();
+    // The file goes away after the function has the list of files
+    const gone: FolderTelemetry = {
+      ...real,
+      file: (operation, work) => {
+        rmSync(join(from, "secret.txt"));
+        return real.file?.(operation, work) ?? work();
+      },
+    };
+    expect(copyFolder(from, join(folder(), "copy"), { telemetry: gone }).ok).toBe(false);
+    const base = { "db.system.name": "sqlite", "db.operation.name": "copy" };
+    const spans = await capture.spans();
+    expect(["folder copy", "folder copy file"].map((name) => byName(spans, name)[0]?.attributes["error.type"])).toEqual(["ENOENT", "ENOENT"]);
+    expect(await durations(FOLDER_FILE_DURATION)).toEqual([{ attributes: { ...base, "error.type": "ENOENT" }, count: 1 }]);
     await expectNoNames();
   });
 });
