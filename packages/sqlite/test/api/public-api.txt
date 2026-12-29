@@ -6,657 +6,291 @@
 
 ## . (build/index.d.ts): names
 
-type Accept: build/event-log.d.ts#Accept
-type Appended: build/event-log.d.ts#Appended
-type AutocheckpointDatabase: build/checkpoint.d.ts#AutocheckpointDatabase
-type BackgroundCheckOptions: build/background-check.d.ts#BackgroundCheckOptions
-BrokenLogError: build/event-log.d.ts#BrokenLogError
-CHECKPOINT_EVERY_MS: build/checkpoint-worker.d.ts#CHECKPOINT_EVERY_MS
-CHECK_ISOLATIONS: build/background-check.d.ts#CHECK_ISOLATIONS
-type CheckDatabasesOptions: build/folder-copy.d.ts#CheckDatabasesOptions
-type CheckIsolation: build/background-check.d.ts#CheckIsolation
-type CheckedEventLog: build/checked-log.d.ts#CheckedEventLog
-type CheckedEventLogOptions: build/checked-log.d.ts#CheckedEventLogOptions
-type CheckpointData: build/checkpoint-worker.d.ts#CheckpointData
-type CheckpointDatabase: build/checkpoint.d.ts#CheckpointDatabase
-type CheckpointMode: build/checkpoint.d.ts#CheckpointMode
-type CheckpointNote: build/checkpoint-worker.d.ts#CheckpointNote
-type CheckpointOutcome: build/checkpoint-worker.d.ts#CheckpointOutcome
-type CheckpointPorts: build/checkpoint-worker.d.ts#CheckpointPorts
-type CheckpointRequestKind: build/checkpoint-worker.d.ts#CheckpointRequestKind
-type CheckpointRequestTelemetry: build/checkpoint-worker.d.ts#CheckpointRequestTelemetry
-type CheckpointState: build/checkpoint-worker.d.ts#CheckpointState
-type CheckpointTelemetry: build/checkpoint-worker.d.ts#CheckpointTelemetry
-type CheckpointWorker: build/checkpoint-worker.d.ts#CheckpointWorker
-type CheckpointWorkerOptions: build/checkpoint-worker.d.ts#CheckpointWorkerOptions
-type Checkpointed: build/checkpoint.d.ts#Checkpointed
-type ChunkOptions: build/fold-snapshot.d.ts#ChunkOptions
-type ClearOptions: build/clear.d.ts#ClearOptions
-type ColumnDefinitions: build/migrate.d.ts#ColumnDefinitions
-type ConfinableDatabase: build/confine.d.ts#ConfinableDatabase
-ConfineUnavailableError: build/confine.d.ts#ConfineUnavailableError
-type CopyDatabasesOptions: build/folder-copy.d.ts#CopyDatabasesOptions
-DEFAULT_AUTOCHECKPOINT_PAGES: build/checkpoint-worker.d.ts#DEFAULT_AUTOCHECKPOINT_PAGES
-type DatabaseFacts: build/folder-facts.d.ts#DatabaseFacts
-EVENT_LOG_SCHEMA_VERSION: build/event-log.d.ts#EVENT_LOG_SCHEMA_VERSION
-type Equal: build/event-log.d.ts#Equal
-type EventLog: build/event-log.d.ts#EventLog
-type EventLogFile: build/event-log-file.d.ts#EventLogFile
-type EventLogFileOptions: build/event-log-file.d.ts#EventLogFileOptions
-type EventLogOptions: build/event-log.d.ts#EventLogOptions
-FOLD_SNAPSHOT_PART: build/fold-snapshot.d.ts#FOLD_SNAPSHOT_PART
-FOLD_SNAPSHOT_SCHEMA_VERSION: build/fold-snapshot.d.ts#FOLD_SNAPSHOT_SCHEMA_VERSION
-type FoldKey: build/fold-snapshot.d.ts#FoldKey
-type FoldMark: build/fold-snapshot.d.ts#FoldMark
-type FoldRow: build/fold-snapshot.d.ts#FoldRow
-type FoldSnapshot: build/fold-snapshot.d.ts#FoldSnapshot
-type FoldSnapshotFile: build/fold-snapshot-file.d.ts#FoldSnapshotFile
-type FolderOperation: build/folder-facts.d.ts#FolderOperation
-type FolderTelemetry: build/folder-facts.d.ts#FolderTelemetry
-type Integrity: build/recovery.d.ts#Integrity
-IntegrityError: build/recovery.d.ts#IntegrityError
-type IntegrityOptions: build/recovery.d.ts#IntegrityOptions
-LOWEST_PRIORITY: build/background-check.d.ts#LOWEST_PRIORITY
-type LogEntry: build/event-log.d.ts#LogEntry
-type LogRecord: build/event-log.d.ts#LogRecord
-type LogStart: build/checkpoint-worker.d.ts#LogStart
-type LogStartOutcome: build/checkpoint-worker.d.ts#LogStartOutcome
-type MarkLog: build/fold-snapshot.d.ts#MarkLog
-type MigrateOptions: build/migrate.d.ts#MigrateOptions
-type Migrated: build/migrate.d.ts#Migrated
-Migration: build/index.d.ts#Migration
-NOOP_CHECKPOINT_SQLITE: build/checkpoint.d.ts#NOOP_CHECKPOINT_SQLITE
-type Nested: build/transaction.d.ts#Nested
-type Newer: build/migrate.d.ts#Newer
-type OpenOptions: build/database.d.ts#OpenOptions
-type OperationFacts: build/trace.d.ts#OperationFacts
-type OperationSpan: build/trace.d.ts#OperationSpan
-type Parse: build/schema.d.ts#Parse
-type Projected: build/projection.d.ts#Projected
-ProjectionOptions: build/index.d.ts#ProjectionOptions
-type PruneOptions: build/event-log.d.ts#PruneOptions
-type PruneRecord: build/event-log.d.ts#PruneRecord
-type QuarantineOptions: build/recovery.d.ts#QuarantineOptions
-type Quarantined: build/recovery.d.ts#Quarantined
-type ReadOptions: build/event-log.d.ts#ReadOptions
-type ReadTransactionDatabase: build/transaction.d.ts#ReadTransactionDatabase
-type Recovered: build/recovery.d.ts#Recovered
-type RecoveryCause: build/checked-log.d.ts#RecoveryCause
-type RecoveryEntry: build/checked-log.d.ts#RecoveryEntry
-type RedactOptions: build/event-log.d.ts#RedactOptions
-type Redaction: build/event-log.d.ts#Redaction
-SCHEMA_VERSIONS_TABLE: build/migrate.d.ts#SCHEMA_VERSIONS_TABLE
-SLOW_CHECKPOINT_MS: build/checkpoint-worker.d.ts#SLOW_CHECKPOINT_MS
-SQLITE_FAULT_ACTIONS: build/faults.d.ts#SQLITE_FAULT_ACTIONS
-type SalvageCounts: build/checked-log.d.ts#SalvageCounts
-type SalvageOptions: build/recovery.d.ts#SalvageOptions
-type Salvaged: build/recovery.d.ts#Salvaged
-SchemaError: build/schema.d.ts#SchemaError
-type Snapshot: build/recovery.d.ts#Snapshot
-type SnapshotOptions: build/recovery.d.ts#SnapshotOptions
-type SourcedStatement: build/statements.d.ts#SourcedStatement
-type SqlChanges: build/connection.d.ts#SqlChanges
-type SqlConnection: build/connection.d.ts#SqlConnection
-type SqlJsConnection: build/sqljs.d.ts#SqlJsConnection
-type SqlJsDatabase: build/sqljs.d.ts#SqlJsDatabase
-type SqlJsStatement: build/sqljs.d.ts#SqlJsStatement
-type SqlJsValue: build/sqljs.d.ts#SqlJsValue
-type SqlStatement: build/connection.d.ts#SqlStatement
-type SqlTrace: build/trace.d.ts#SqlTrace
-type SqlValue: build/connection.d.ts#SqlValue
-type SqliteFault: build/faults.d.ts#SqliteFault
-type SqliteFaultAction: build/faults.d.ts#SqliteFaultAction
-type SqliteFaultKind: build/faults.d.ts#SqliteFaultKind
-type StandardIssue: build/schema.d.ts#StandardIssue
-type StandardResult: build/schema.d.ts#StandardResult
-type StandardSchema: build/schema.d.ts#StandardSchema
-type StatementFacts: build/trace.d.ts#StatementFacts
-type StatementSource: build/statements.d.ts#StatementSource
-type StatementSpan: build/trace.d.ts#StatementSpan
-type SyncedTransactionDatabase: build/transaction.d.ts#SyncedTransactionDatabase
-type Synchronous: build/database.d.ts#Synchronous
-type TraceableConnection: build/trace.d.ts#TraceableConnection
-type TransactionDatabase: build/transaction.d.ts#TransactionDatabase
-type TransactionFacts: build/trace.d.ts#TransactionFacts
-type TransactionOptions: build/transaction.d.ts#TransactionOptions
-type UncheckedEventLog: build/checked-log.d.ts#UncheckedEventLog
-type UncheckedEventLogOptions: build/checked-log.d.ts#UncheckedEventLogOptions
-type VersionDatabase: build/checkpoint.d.ts#VersionDatabase
-WAL_BEHIND_PAGES: build/checkpoint-worker.d.ts#WAL_BEHIND_PAGES
-type WalMode: build/database.d.ts#WalMode
-type WasmConnection: build/wasm.d.ts#WasmConnection
-type WasmDatabase: build/wasm.d.ts#WasmDatabase
-type WasmModule: build/wasm.d.ts#WasmModule
-type WasmStatement: build/wasm.d.ts#WasmStatement
-addMissingColumns: build/migrate.d.ts#addMissingColumns
-checkDatabases: build/folder-copy.d.ts#checkDatabases
-checkIntegrity: build/recovery.d.ts#checkIntegrity
-checkIntegrityInBackground: build/background-check.d.ts#checkIntegrityInBackground
-checkpoint: build/checkpoint.d.ts#checkpoint
-checkpointRound: build/checkpoint-worker.d.ts#checkpointRound
-clearDatabase: build/clear.d.ts#clearDatabase
-confineToFile: build/confine.d.ts#confineToFile
-copyDatabases: build/folder-copy.d.ts#copyDatabases
-databaseFacts: build/folder-copy.d.ts#databaseFacts
-databaseNames: build/folder-copy.d.ts#databaseNames
-eachStatement: build/statements.d.ts#eachStatement
-ensureProjection: build/projection.d.ts#ensureProjection
-eventLog: build/event-log.d.ts#eventLog
-foldSnapshot: build/fold-snapshot.d.ts#foldSnapshot
-hasNoopCheckpoint: build/checkpoint.d.ts#hasNoopCheckpoint
-listRecoveries: build/checked-log.d.ts#listRecoveries
-migrate: build/migrate.d.ts#migrate
-openCheckedEventLog: build/checked-log.d.ts#openCheckedEventLog
-openDatabase: build/database.d.ts#openDatabase
-openEventLog: build/event-log-file.d.ts#openEventLog
-openFoldSnapshot: build/fold-snapshot-file.d.ts#openFoldSnapshot
-openOrQuarantine: build/recovery.d.ts#openOrQuarantine
-quarantine: build/recovery.d.ts#quarantine
-readTransaction: build/transaction.d.ts#readTransaction
-salvageEventLog: build/recovery.d.ts#salvageEventLog
-schemaVersion: build/migrate.d.ts#schemaVersion
-setAutocheckpoint: build/checkpoint.d.ts#setAutocheckpoint
-snapshot: build/recovery.d.ts#snapshot
-sqlJsConnection: build/sqljs.d.ts#sqlJsConnection
-sqliteFault: build/faults.d.ts#sqliteFault
-startCheckpointWorker: build/checkpoint-worker.d.ts#startCheckpointWorker
-statementFacts: build/trace.d.ts#statementFacts
-syncedTransaction: build/transaction.d.ts#syncedTransaction
-tableColumns: build/migrate.d.ts#tableColumns
-traceConnection: build/trace.d.ts#traceConnection
-transaction: build/transaction.d.ts#transaction
-userVersion: build/migrate.d.ts#userVersion
-wasmConnection: build/wasm.d.ts#wasmConnection
+type Accept: .#Accept
+type Appended: .#Appended
+type AutocheckpointDatabase: .#AutocheckpointDatabase
+type BackgroundCheckOptions: .#BackgroundCheckOptions
+BrokenLogError: .#BrokenLogError
+CHECKPOINT_EVERY_MS: .#CHECKPOINT_EVERY_MS
+CHECK_ISOLATIONS: .#CHECK_ISOLATIONS
+type CheckDatabasesOptions: .#CheckDatabasesOptions
+type CheckIsolation: .#CheckIsolation
+type CheckedEventLog: .#CheckedEventLog
+type CheckedEventLogOptions: .#CheckedEventLogOptions
+type CheckpointData: .#CheckpointData
+type CheckpointDatabase: .#CheckpointDatabase
+type CheckpointMode: .#CheckpointMode
+type CheckpointNote: .#CheckpointNote
+type CheckpointOutcome: .#CheckpointOutcome
+type CheckpointPorts: .#CheckpointPorts
+type CheckpointRequestKind: .#CheckpointRequestKind
+type CheckpointRequestTelemetry: .#CheckpointRequestTelemetry
+type CheckpointState: .#CheckpointState
+type CheckpointTelemetry: .#CheckpointTelemetry
+type CheckpointWorker: .#CheckpointWorker
+type CheckpointWorkerOptions: .#CheckpointWorkerOptions
+type Checkpointed: .#Checkpointed
+type ChunkOptions: .#ChunkOptions
+type ClearOptions: .#ClearOptions
+type ColumnDefinitions: .#ColumnDefinitions
+type ConfinableDatabase: .#ConfinableDatabase
+ConfineUnavailableError: .#ConfineUnavailableError
+type CopyDatabasesOptions: .#CopyDatabasesOptions
+DEFAULT_AUTOCHECKPOINT_PAGES: .#DEFAULT_AUTOCHECKPOINT_PAGES
+type DatabaseFacts: .#DatabaseFacts
+EVENT_LOG_SCHEMA_VERSION: .#EVENT_LOG_SCHEMA_VERSION
+type Equal: .#Equal
+type EventLog: .#EventLog
+type EventLogFile: .#EventLogFile
+type EventLogFileOptions: .#EventLogFileOptions
+type EventLogOptions: .#EventLogOptions
+FOLD_SNAPSHOT_PART: .#FOLD_SNAPSHOT_PART
+FOLD_SNAPSHOT_SCHEMA_VERSION: .#FOLD_SNAPSHOT_SCHEMA_VERSION
+type FoldKey: .#FoldKey
+type FoldMark: .#FoldMark
+type FoldRow: .#FoldRow
+type FoldSnapshot: .#FoldSnapshot
+type FoldSnapshotFile: .#FoldSnapshotFile
+type FolderOperation: .#FolderOperation
+type FolderTelemetry: .#FolderTelemetry
+type Integrity: .#Integrity
+IntegrityError: .#IntegrityError
+type IntegrityOptions: .#IntegrityOptions
+LOWEST_PRIORITY: .#LOWEST_PRIORITY
+type LogEntry: .#LogEntry
+type LogRecord: .#LogRecord
+type LogStart: .#LogStart
+type LogStartOutcome: .#LogStartOutcome
+type MarkLog: .#MarkLog
+type MigrateOptions: .#MigrateOptions
+type Migrated: .#Migrated
+Migration: .#Migration
+NOOP_CHECKPOINT_SQLITE: .#NOOP_CHECKPOINT_SQLITE
+type Nested: .#Nested
+type Newer: .#Newer
+type OpenOptions: .#OpenOptions
+type OperationFacts: .#OperationFacts
+type OperationSpan: .#OperationSpan
+type Parse: .#Parse
+type Projected: .#Projected
+ProjectionOptions: .#ProjectionOptions
+type PruneOptions: .#PruneOptions
+type PruneRecord: .#PruneRecord
+type QuarantineOptions: .#QuarantineOptions
+type Quarantined: .#Quarantined
+type ReadOptions: .#ReadOptions
+type ReadTransactionDatabase: .#ReadTransactionDatabase
+type Recovered: .#Recovered
+type RecoveryCause: .#RecoveryCause
+type RecoveryEntry: .#RecoveryEntry
+type RedactOptions: .#RedactOptions
+type Redaction: .#Redaction
+SCHEMA_VERSIONS_TABLE: .#SCHEMA_VERSIONS_TABLE
+SLOW_CHECKPOINT_MS: .#SLOW_CHECKPOINT_MS
+SQLITE_FAULT_ACTIONS: .#SQLITE_FAULT_ACTIONS
+type SalvageCounts: .#SalvageCounts
+type SalvageOptions: .#SalvageOptions
+type Salvaged: .#Salvaged
+SchemaError: .#SchemaError
+type Snapshot: .#Snapshot
+type SnapshotOptions: .#SnapshotOptions
+type SourcedStatement: .#SourcedStatement
+type SqlChanges: .#SqlChanges
+type SqlConnection: .#SqlConnection
+type SqlJsConnection: .#SqlJsConnection
+type SqlJsDatabase: .#SqlJsDatabase
+type SqlJsStatement: .#SqlJsStatement
+type SqlJsValue: .#SqlJsValue
+type SqlStatement: .#SqlStatement
+type SqlTrace: .#SqlTrace
+type SqlValue: .#SqlValue
+type SqliteFault: .#SqliteFault
+type SqliteFaultAction: .#SqliteFaultAction
+type SqliteFaultKind: .#SqliteFaultKind
+type StandardIssue: .#StandardIssue
+type StandardResult: .#StandardResult
+type StandardSchema: .#StandardSchema
+type StatementFacts: .#StatementFacts
+type StatementSource: .#StatementSource
+type StatementSpan: .#StatementSpan
+type SyncedTransactionDatabase: .#SyncedTransactionDatabase
+type Synchronous: .#Synchronous
+type TraceableConnection: .#TraceableConnection
+type TransactionDatabase: .#TransactionDatabase
+type TransactionFacts: .#TransactionFacts
+type TransactionOptions: .#TransactionOptions
+type UncheckedEventLog: .#UncheckedEventLog
+type UncheckedEventLogOptions: .#UncheckedEventLogOptions
+type VersionDatabase: .#VersionDatabase
+WAL_BEHIND_PAGES: .#WAL_BEHIND_PAGES
+type WalMode: .#WalMode
+type WasmConnection: .#WasmConnection
+type WasmDatabase: .#WasmDatabase
+type WasmModule: .#WasmModule
+type WasmStatement: .#WasmStatement
+addMissingColumns: .#addMissingColumns
+checkDatabases: .#checkDatabases
+checkIntegrity: .#checkIntegrity
+checkIntegrityInBackground: .#checkIntegrityInBackground
+checkpoint: .#checkpoint
+checkpointRound: .#checkpointRound
+clearDatabase: .#clearDatabase
+confineToFile: .#confineToFile
+copyDatabases: .#copyDatabases
+databaseFacts: .#databaseFacts
+databaseNames: .#databaseNames
+eachStatement: .#eachStatement
+ensureProjection: .#ensureProjection
+eventLog: .#eventLog
+foldSnapshot: .#foldSnapshot
+hasNoopCheckpoint: .#hasNoopCheckpoint
+listRecoveries: .#listRecoveries
+migrate: .#migrate
+openCheckedEventLog: .#openCheckedEventLog
+openDatabase: .#openDatabase
+openEventLog: .#openEventLog
+openFoldSnapshot: .#openFoldSnapshot
+openOrQuarantine: .#openOrQuarantine
+quarantine: .#quarantine
+readTransaction: .#readTransaction
+salvageEventLog: .#salvageEventLog
+schemaVersion: .#schemaVersion
+setAutocheckpoint: .#setAutocheckpoint
+snapshot: .#snapshot
+sqlJsConnection: .#sqlJsConnection
+sqliteFault: .#sqliteFault
+startCheckpointWorker: .#startCheckpointWorker
+statementFacts: .#statementFacts
+syncedTransaction: .#syncedTransaction
+tableColumns: .#tableColumns
+traceConnection: .#traceConnection
+transaction: .#transaction
+userVersion: .#userVersion
+wasmConnection: .#wasmConnection
 
 ## ./warning (build/warning.d.ts): names
 
-SQLITE_WARNING: build/warning.d.ts#SQLITE_WARNING
-WarningTarget: build/warning.d.ts#WarningTarget
-isSqliteWarning: build/warning.d.ts#isSqliteWarning
-quietSqliteWarning: build/warning.d.ts#quietSqliteWarning
+SQLITE_WARNING: ./warning#SQLITE_WARNING
+WarningTarget: ./warning#WarningTarget
+isSqliteWarning: ./warning#isSqliteWarning
+quietSqliteWarning: ./warning#quietSqliteWarning
 
 ## ./portable (build/portable.d.ts): names
 
-type Accept: build/event-log.d.ts#Accept
-type Appended: build/event-log.d.ts#Appended
-type AutocheckpointDatabase: build/checkpoint.d.ts#AutocheckpointDatabase
-BrokenLogError: build/event-log.d.ts#BrokenLogError
-type CheckpointDatabase: build/checkpoint.d.ts#CheckpointDatabase
-type CheckpointMode: build/checkpoint.d.ts#CheckpointMode
-type Checkpointed: build/checkpoint.d.ts#Checkpointed
-type ChunkOptions: build/fold-snapshot.d.ts#ChunkOptions
-type ClearOptions: build/clear.d.ts#ClearOptions
-type ColumnDefinitions: build/migrate.d.ts#ColumnDefinitions
-EVENT_LOG_SCHEMA_VERSION: build/event-log.d.ts#EVENT_LOG_SCHEMA_VERSION
-type Equal: build/event-log.d.ts#Equal
-type EventLog: build/event-log.d.ts#EventLog
-type EventLogOptions: build/event-log.d.ts#EventLogOptions
-FOLD_SNAPSHOT_PART: build/fold-snapshot.d.ts#FOLD_SNAPSHOT_PART
-FOLD_SNAPSHOT_SCHEMA_VERSION: build/fold-snapshot.d.ts#FOLD_SNAPSHOT_SCHEMA_VERSION
-type FoldKey: build/fold-snapshot.d.ts#FoldKey
-type FoldMark: build/fold-snapshot.d.ts#FoldMark
-type FoldRow: build/fold-snapshot.d.ts#FoldRow
-type FoldSnapshot: build/fold-snapshot.d.ts#FoldSnapshot
-type LogEntry: build/event-log.d.ts#LogEntry
-type LogRecord: build/event-log.d.ts#LogRecord
-type MarkLog: build/fold-snapshot.d.ts#MarkLog
-type MigrateOptions: build/migrate.d.ts#MigrateOptions
-type Migrated: build/migrate.d.ts#Migrated
-type Migration: build/migrate.d.ts#Migration
-type Nested: build/transaction.d.ts#Nested
-type Newer: build/migrate.d.ts#Newer
-type OperationFacts: build/trace.d.ts#OperationFacts
-type OperationSpan: build/trace.d.ts#OperationSpan
-type Parse: build/schema.d.ts#Parse
-type Projected: build/projection.d.ts#Projected
-type ProjectionOptions: build/projection.d.ts#ProjectionOptions
-type PruneOptions: build/event-log.d.ts#PruneOptions
-type PruneRecord: build/event-log.d.ts#PruneRecord
-type ReadOptions: build/event-log.d.ts#ReadOptions
-type ReadTransactionDatabase: build/transaction.d.ts#ReadTransactionDatabase
-type RedactOptions: build/event-log.d.ts#RedactOptions
-type Redaction: build/event-log.d.ts#Redaction
-SCHEMA_VERSIONS_TABLE: build/migrate.d.ts#SCHEMA_VERSIONS_TABLE
-SchemaError: build/schema.d.ts#SchemaError
-type SqlChanges: build/connection.d.ts#SqlChanges
-type SqlConnection: build/connection.d.ts#SqlConnection
-type SqlJsConnection: build/sqljs.d.ts#SqlJsConnection
-type SqlJsDatabase: build/sqljs.d.ts#SqlJsDatabase
-type SqlJsStatement: build/sqljs.d.ts#SqlJsStatement
-type SqlJsValue: build/sqljs.d.ts#SqlJsValue
-type SqlStatement: build/connection.d.ts#SqlStatement
-type SqlTrace: build/trace.d.ts#SqlTrace
-type SqlValue: build/connection.d.ts#SqlValue
-type StandardIssue: build/schema.d.ts#StandardIssue
-type StandardResult: build/schema.d.ts#StandardResult
-type StandardSchema: build/schema.d.ts#StandardSchema
-type StatementFacts: build/trace.d.ts#StatementFacts
-type StatementSpan: build/trace.d.ts#StatementSpan
-type SyncedTransactionDatabase: build/transaction.d.ts#SyncedTransactionDatabase
-type TraceableConnection: build/trace.d.ts#TraceableConnection
-type TransactionDatabase: build/transaction.d.ts#TransactionDatabase
-type TransactionFacts: build/trace.d.ts#TransactionFacts
-type TransactionOptions: build/transaction.d.ts#TransactionOptions
-type WasmConnection: build/wasm.d.ts#WasmConnection
-type WasmDatabase: build/wasm.d.ts#WasmDatabase
-type WasmModule: build/wasm.d.ts#WasmModule
-type WasmStatement: build/wasm.d.ts#WasmStatement
-addMissingColumns: build/migrate.d.ts#addMissingColumns
-checkpoint: build/checkpoint.d.ts#checkpoint
-clearDatabase: build/clear.d.ts#clearDatabase
-ensureProjection: build/projection.d.ts#ensureProjection
-eventLog: build/event-log.d.ts#eventLog
-foldSnapshot: build/fold-snapshot.d.ts#foldSnapshot
-migrate: build/migrate.d.ts#migrate
-readTransaction: build/transaction.d.ts#readTransaction
-schemaVersion: build/migrate.d.ts#schemaVersion
-setAutocheckpoint: build/checkpoint.d.ts#setAutocheckpoint
-sqlJsConnection: build/sqljs.d.ts#sqlJsConnection
-statementFacts: build/trace.d.ts#statementFacts
-syncedTransaction: build/transaction.d.ts#syncedTransaction
-tableColumns: build/migrate.d.ts#tableColumns
-traceConnection: build/trace.d.ts#traceConnection
-transaction: build/transaction.d.ts#transaction
-userVersion: build/migrate.d.ts#userVersion
-wasmConnection: build/wasm.d.ts#wasmConnection
+type Accept: .#Accept
+type Appended: .#Appended
+type AutocheckpointDatabase: .#AutocheckpointDatabase
+BrokenLogError: .#BrokenLogError
+type CheckpointDatabase: .#CheckpointDatabase
+type CheckpointMode: .#CheckpointMode
+type Checkpointed: .#Checkpointed
+type ChunkOptions: .#ChunkOptions
+type ClearOptions: .#ClearOptions
+type ColumnDefinitions: .#ColumnDefinitions
+EVENT_LOG_SCHEMA_VERSION: .#EVENT_LOG_SCHEMA_VERSION
+type Equal: .#Equal
+type EventLog: .#EventLog
+type EventLogOptions: .#EventLogOptions
+FOLD_SNAPSHOT_PART: .#FOLD_SNAPSHOT_PART
+FOLD_SNAPSHOT_SCHEMA_VERSION: .#FOLD_SNAPSHOT_SCHEMA_VERSION
+type FoldKey: .#FoldKey
+type FoldMark: .#FoldMark
+type FoldRow: .#FoldRow
+type FoldSnapshot: .#FoldSnapshot
+type LogEntry: .#LogEntry
+type LogRecord: .#LogRecord
+type MarkLog: .#MarkLog
+type MigrateOptions: .#MigrateOptions
+type Migrated: .#Migrated
+type Migration: ./portable#Migration
+type Nested: .#Nested
+type Newer: .#Newer
+type OperationFacts: .#OperationFacts
+type OperationSpan: .#OperationSpan
+type Parse: .#Parse
+type Projected: .#Projected
+type ProjectionOptions: ./portable#ProjectionOptions
+type PruneOptions: .#PruneOptions
+type PruneRecord: .#PruneRecord
+type ReadOptions: .#ReadOptions
+type ReadTransactionDatabase: .#ReadTransactionDatabase
+type RedactOptions: .#RedactOptions
+type Redaction: .#Redaction
+SCHEMA_VERSIONS_TABLE: .#SCHEMA_VERSIONS_TABLE
+SchemaError: .#SchemaError
+type SqlChanges: .#SqlChanges
+type SqlConnection: .#SqlConnection
+type SqlJsConnection: .#SqlJsConnection
+type SqlJsDatabase: .#SqlJsDatabase
+type SqlJsStatement: .#SqlJsStatement
+type SqlJsValue: .#SqlJsValue
+type SqlStatement: .#SqlStatement
+type SqlTrace: .#SqlTrace
+type SqlValue: .#SqlValue
+type StandardIssue: .#StandardIssue
+type StandardResult: .#StandardResult
+type StandardSchema: .#StandardSchema
+type StatementFacts: .#StatementFacts
+type StatementSpan: .#StatementSpan
+type SyncedTransactionDatabase: .#SyncedTransactionDatabase
+type TraceableConnection: .#TraceableConnection
+type TransactionDatabase: .#TransactionDatabase
+type TransactionFacts: .#TransactionFacts
+type TransactionOptions: .#TransactionOptions
+type WasmConnection: .#WasmConnection
+type WasmDatabase: .#WasmDatabase
+type WasmModule: .#WasmModule
+type WasmStatement: .#WasmStatement
+addMissingColumns: .#addMissingColumns
+checkpoint: .#checkpoint
+clearDatabase: .#clearDatabase
+ensureProjection: .#ensureProjection
+eventLog: .#eventLog
+foldSnapshot: .#foldSnapshot
+migrate: .#migrate
+readTransaction: .#readTransaction
+schemaVersion: .#schemaVersion
+setAutocheckpoint: .#setAutocheckpoint
+sqlJsConnection: .#sqlJsConnection
+statementFacts: .#statementFacts
+syncedTransaction: .#syncedTransaction
+tableColumns: .#tableColumns
+traceConnection: .#traceConnection
+transaction: .#transaction
+userVersion: .#userVersion
+wasmConnection: .#wasmConnection
 
 ## ./otel (build/otel.d.ts): names
 
-CHECKPOINT_REQUEST_DURATION: build/otel.d.ts#CHECKPOINT_REQUEST_DURATION
-CheckpointTelemetryOptions: build/otel.d.ts#CheckpointTelemetryOptions
-FOLDER_DATABASE_DURATION: build/otel.d.ts#FOLDER_DATABASE_DURATION
-FolderTelemetryOptions: build/otel.d.ts#FolderTelemetryOptions
-SQLITE_TRACER: build/otel.d.ts#SQLITE_TRACER
-SqliteTraceOptions: build/otel.d.ts#SqliteTraceOptions
-checkpointTelemetry: build/otel.d.ts#checkpointTelemetry
-folderTelemetry: build/otel.d.ts#folderTelemetry
-sqliteTrace: build/otel.d.ts#sqliteTrace
+CHECKPOINT_REQUEST_DURATION: ./otel#CHECKPOINT_REQUEST_DURATION
+CheckpointTelemetryOptions: ./otel#CheckpointTelemetryOptions
+FOLDER_DATABASE_DURATION: ./otel#FOLDER_DATABASE_DURATION
+FolderTelemetryOptions: ./otel#FolderTelemetryOptions
+SQLITE_TRACER: ./otel#SQLITE_TRACER
+SqliteTraceOptions: ./otel#SqliteTraceOptions
+checkpointTelemetry: ./otel#checkpointTelemetry
+folderTelemetry: ./otel#folderTelemetry
+sqliteTrace: ./otel#sqliteTrace
 
 ## ./tables (build/tables.d.ts): names
 
-TableFieldKind: build/tables.d.ts#TableFieldKind
-TableReference: build/tables.d.ts#TableReference
-TableSpec: build/tables.d.ts#TableSpec
-TableSpecs: build/tables.d.ts#TableSpecs
-compareRows: build/tables.d.ts#compareRows
-specProblems: build/tables.d.ts#specProblems
-tableKey: build/tables.d.ts#tableKey
-tableProblems: build/tables.d.ts#tableProblems
-tableSql: build/tables.d.ts#tableSql
-tableText: build/tables.d.ts#tableText
+TableFieldKind: ./tables#TableFieldKind
+TableReference: ./tables#TableReference
+TableSpec: ./tables#TableSpec
+TableSpecs: ./tables#TableSpecs
+compareRows: ./tables#compareRows
+specProblems: ./tables#specProblems
+tableKey: ./tables#tableKey
+tableProblems: ./tables#tableProblems
+tableSql: ./tables#tableSql
+tableText: ./tables#tableText
 
 ## Declarations
 
-### build/background-check.d.ts#BackgroundCheckOptions
-export interface BackgroundCheckOptions extends IntegrityOptions {
-  readonly isolation?: CheckIsolation | undefined;
-  readonly priority?: number | undefined;
-  readonly busyTimeoutMs?: number | undefined;
-  readonly signal?: AbortSignal | undefined;
-}
-
-### build/background-check.d.ts#CHECK_ISOLATIONS
-export declare const CHECK_ISOLATIONS: readonly ["thread", "process"];
-
-### build/background-check.d.ts#CheckIsolation
-export type CheckIsolation = (typeof CHECK_ISOLATIONS)[number];
-
-### build/background-check.d.ts#LOWEST_PRIORITY
-export declare const LOWEST_PRIORITY = 19;
-
-### build/background-check.d.ts#checkIntegrityInBackground
-export declare function checkIntegrityInBackground(path: string, options?: BackgroundCheckOptions): Promise<Integrity>;
-
-### build/checked-log.d.ts#CheckedEventLog
-export type CheckedEventLog<E extends LogRecord> = {
-  readonly kind: "created";
-  readonly log: EventLogFile<E>;
-} | {
-  readonly kind: "opened";
-  readonly log: EventLogFile<E>;
-  readonly integrity: Integrity;
-} | {
-  readonly kind: "recovered";
-  readonly log: EventLogFile<E>;
-  readonly cause: RecoveryCause;
-  readonly quarantined: Quarantined;
-  readonly salvage: SalvageCounts;
-} | {
-  readonly kind: "orphan-journal";
-  readonly log: EventLogFile<E>;
-  readonly quarantined: Quarantined;
-};
-
-### build/checked-log.d.ts#CheckedEventLogOptions
-export interface CheckedEventLogOptions<E> extends EventLogFileOptions<E> {
-  readonly check?: IntegrityOptions | undefined;
-  readonly quarantine?: QuarantineOptions | undefined;
-}
-
-### build/checked-log.d.ts#RecoveryCause
-export type RecoveryCause = {
-  readonly kind: "integrity";
-  readonly integrity: Integrity;
-} | {
-  readonly kind: "fault";
-  readonly fault: SqliteFault;
-};
-
-### build/checked-log.d.ts#RecoveryEntry
-export type RecoveryEntry = {
-  readonly kind: "recovered";
-  readonly id: string;
-  readonly folder: string;
-  readonly at: string;
-  readonly cause: RecoveryCause;
-  readonly salvage: SalvageCounts;
-} | {
-  readonly kind: "orphan-journal";
-  readonly id: string;
-  readonly folder: string;
-  readonly at: string;
-} | {
-  readonly kind: "no-read";
-  readonly id: string;
-  readonly folder: string;
-  readonly problem: string;
-};
-
-### build/checked-log.d.ts#SalvageCounts
-export interface SalvageCounts {
-  readonly kept: number;
-  readonly lost: number;
-  readonly problems: readonly string[];
-}
-
-### build/checked-log.d.ts#UncheckedEventLog
-export type UncheckedEventLog<E extends LogRecord> = Exclude<CheckedEventLog<E>, {
-  readonly kind: "opened";
-}> | {
-  readonly kind: "unchecked";
-  readonly log: EventLogFile<E>;
-};
-
-### build/checked-log.d.ts#UncheckedEventLogOptions
-export interface UncheckedEventLogOptions<E> extends Omit<CheckedEventLogOptions<E>, "check"> {
-  readonly check: false;
-}
-
-### build/checked-log.d.ts#listRecoveries
-export declare function listRecoveries(path: string, options?: Pick<QuarantineOptions, "folder">): readonly RecoveryEntry[];
-
-### build/checked-log.d.ts#openCheckedEventLog
-export declare function openCheckedEventLog<E extends LogRecord>(path: string, parse: Parse<E>, options: UncheckedEventLogOptions<E>): UncheckedEventLog<E>;
-export declare function openCheckedEventLog<E extends LogRecord>(path: string, parse: Parse<E>, options?: CheckedEventLogOptions<E>): CheckedEventLog<E>;
-
-### build/checkpoint-worker.d.ts#CHECKPOINT_EVERY_MS
-export declare const CHECKPOINT_EVERY_MS = 5e3;
-
-### build/checkpoint-worker.d.ts#CheckpointData
-export interface CheckpointData {
-  readonly files: readonly string[];
-  readonly folders: readonly string[];
-  readonly everyMs: number;
-  readonly behindPages: number;
-  readonly slowMs: number;
-}
-
-### build/checkpoint-worker.d.ts#CheckpointNote
-export type CheckpointNote = {
-  readonly kind: "behind";
-  readonly file: string;
-  readonly pages: number;
-  readonly checkpointed: number;
-} | {
-  readonly kind: "caught-up";
-  readonly file: string;
-  readonly pages: number;
-} | {
-  readonly kind: "slow";
-  readonly file: string;
-  readonly ms: number;
-} | {
-  readonly kind: "fault";
-  readonly file: string;
-  readonly message: string;
-};
-
-### build/checkpoint-worker.d.ts#CheckpointOutcome
-export type CheckpointOutcome = {
-  readonly kind: "copied";
-  readonly path: string;
-  readonly file: string;
-  readonly ms: number;
-  readonly at?: number;
-  readonly busy: boolean;
-  readonly log: number;
-  readonly checkpointed: number;
-} | {
-  readonly kind: "fault";
-  readonly path: string;
-  readonly file: string;
-  readonly ms: number;
-  readonly at?: number;
-  readonly message: string;
-  readonly errcode?: number;
-};
-
-### build/checkpoint-worker.d.ts#CheckpointPorts
-export interface CheckpointPorts {
-  checkpoint(path: string): Checkpointed;
-  exists(path: string): boolean;
-  list(folder: string): readonly string[];
-  now(): number;
-  at?(): number;
-  note(note: CheckpointNote): void;
-}
-
-### build/checkpoint-worker.d.ts#CheckpointRequestKind
-export type CheckpointRequestKind = "pause" | "round" | "start-log";
-
-### build/checkpoint-worker.d.ts#CheckpointRequestTelemetry
-export interface CheckpointRequestTelemetry {
-  end(outcomes: readonly (CheckpointOutcome | LogStartOutcome)[], error?: unknown): void;
-}
-
-### build/checkpoint-worker.d.ts#CheckpointState
-export interface CheckpointState {
-  readonly behind: Set<string>;
-  readonly faults: Map<string, string>;
-}
-
-### build/checkpoint-worker.d.ts#CheckpointTelemetry
-export interface CheckpointTelemetry {
-  request(kind: CheckpointRequestKind): CheckpointRequestTelemetry;
-}
-
-### build/checkpoint-worker.d.ts#CheckpointWorker
-export interface CheckpointWorker {
-  readonly ready: Promise<void>;
-  stop(): Promise<void>;
-  pause(): Promise<void>;
-  resume(): void;
-  round(): Promise<readonly CheckpointOutcome[]>;
-  startLog(): Promise<readonly LogStartOutcome[]>;
-}
-
-### build/checkpoint-worker.d.ts#CheckpointWorkerOptions
-export interface CheckpointWorkerOptions {
-  readonly files: readonly string[];
-  readonly folders?: readonly string[] | undefined;
-  readonly everyMs?: number | undefined;
-  readonly behindPages?: number | undefined;
-  readonly slowMs?: number | undefined;
-  readonly resourceLimits?: ResourceLimits | undefined;
-  readonly onNote: (note: CheckpointNote) => void;
-  readonly onEnd?: ((error: unknown) => void) | undefined;
-  readonly telemetry?: CheckpointTelemetry | undefined;
-}
-
-### build/checkpoint-worker.d.ts#DEFAULT_AUTOCHECKPOINT_PAGES
-export declare const DEFAULT_AUTOCHECKPOINT_PAGES = 1e3;
-
-### build/checkpoint-worker.d.ts#LogStart
-export type LogStart = {
-  readonly kind: "started";
-  readonly log: number;
-} | {
-  readonly kind: "held";
-  readonly log: number;
-} | {
-  readonly kind: "busy";
-} | {
-  readonly kind: "pending";
-  readonly log: number;
-  readonly checkpointed: number;
-};
-
-### build/checkpoint-worker.d.ts#LogStartOutcome
-export type LogStartOutcome = (LogStart & {
-  readonly path: string;
-  readonly file: string;
-  readonly ms: number;
-  readonly at?: number;
-}) | {
-  readonly kind: "fault";
-  readonly path: string;
-  readonly file: string;
-  readonly ms: number;
-  readonly at?: number;
-  readonly message: string;
-  readonly errcode?: number;
-};
-
-### build/checkpoint-worker.d.ts#SLOW_CHECKPOINT_MS
-export declare const SLOW_CHECKPOINT_MS = 5e3;
-
-### build/checkpoint-worker.d.ts#WAL_BEHIND_PAGES
-export declare const WAL_BEHIND_PAGES = 16384;
-
-### build/checkpoint-worker.d.ts#checkpointRound
-export declare function checkpointRound(data: CheckpointData, ports: CheckpointPorts, state: CheckpointState): CheckpointOutcome[];
-
-### build/checkpoint-worker.d.ts#startCheckpointWorker
-export declare function startCheckpointWorker(options: CheckpointWorkerOptions): CheckpointWorker;
-
-### build/checkpoint.d.ts#AutocheckpointDatabase
-export type AutocheckpointDatabase = Pick<SqlConnection, "exec">;
-
-### build/checkpoint.d.ts#CheckpointDatabase
-export type CheckpointDatabase = Pick<SqlConnection, "prepare" | "isTransaction">;
-
-### build/checkpoint.d.ts#CheckpointMode
-export type CheckpointMode = "PASSIVE" | "FULL" | "RESTART" | "TRUNCATE" | "NOOP";
-
-### build/checkpoint.d.ts#Checkpointed
-export interface Checkpointed {
-  readonly busy: boolean;
-  readonly log: number;
-  readonly checkpointed: number;
-}
-
-### build/checkpoint.d.ts#NOOP_CHECKPOINT_SQLITE
-export declare const NOOP_CHECKPOINT_SQLITE = "3.51.0";
-
-### build/checkpoint.d.ts#VersionDatabase
-export type VersionDatabase = Pick<SqlConnection, "prepare">;
-
-### build/checkpoint.d.ts#checkpoint
-export declare function checkpoint(db: CheckpointDatabase, mode?: CheckpointMode): Checkpointed;
-
-### build/checkpoint.d.ts#hasNoopCheckpoint
-export declare function hasNoopCheckpoint(db: VersionDatabase): boolean;
-
-### build/checkpoint.d.ts#setAutocheckpoint
-export declare function setAutocheckpoint(db: AutocheckpointDatabase, pages: number): void;
-
-### build/clear.d.ts#ClearOptions
-export interface ClearOptions {
-  readonly vacuum?: boolean | undefined;
-}
-
-### build/clear.d.ts#clearDatabase
-export declare function clearDatabase(db: SqlConnection, options?: ClearOptions): string[];
-
-### build/confine.d.ts#ConfinableDatabase
-export interface ConfinableDatabase {
-  readonly setAuthorizer?: ((callback: ((actionCode: number, arg1: string | null, arg2: string | null, dbName: string | null, triggerOrView: string | null) => number) | null) => void) | undefined;
-}
-
-### build/confine.d.ts#ConfineUnavailableError
-export declare class ConfineUnavailableError extends Error {
-  override readonly name = "ConfineUnavailableError";
-  readonly code = "CONFINE_UNAVAILABLE";
-  constructor();
-}
-
-### build/confine.d.ts#confineToFile
-export declare function confineToFile(db: DatabaseSync | ConfinableDatabase): void;
-
-### build/connection.d.ts#SqlChanges
-export interface SqlChanges {
-  readonly changes: number | bigint;
-  readonly lastInsertRowid: number | bigint;
-}
-
-### build/connection.d.ts#SqlConnection
-export interface SqlConnection {
-  exec(sql: string): void;
-  prepare(sql: string): SqlStatement;
-  readonly isTransaction: boolean;
-}
-
-### build/connection.d.ts#SqlStatement
-export interface SqlStatement {
-  get(...parameters: SqlValue[]): unknown;
-  all(...parameters: SqlValue[]): unknown[];
-  run(...parameters: SqlValue[]): SqlChanges;
-  iterate(...parameters: SqlValue[]): Iterable<unknown>;
-}
-
-### build/connection.d.ts#SqlValue
-export type SqlValue = null | number | bigint | string | Uint8Array;
-
-### build/database.d.ts#OpenOptions
-export interface OpenOptions {
-  readonly wal?: WalMode | undefined;
-  readonly readOnly?: boolean | undefined;
-  readonly synchronous?: Synchronous | undefined;
-  readonly busyTimeoutMs?: number | undefined;
-  readonly autocheckpointPages?: number | undefined;
-  readonly makeFolder?: boolean | undefined;
-  readonly folderMode?: number | undefined;
-  readonly trace?: SqlTrace | undefined;
-}
-
-### build/database.d.ts#Synchronous
-export type Synchronous = "OFF" | "NORMAL" | "FULL" | "EXTRA";
-
-### build/database.d.ts#WalMode
-export type WalMode = boolean | "when-writable";
-
-### build/database.d.ts#openDatabase
-export declare function openDatabase(path: string, options?: OpenOptions): DatabaseSync;
-
-### build/event-log-file.d.ts#EventLogFile
-export interface EventLogFile<E extends LogRecord> extends EventLog<E> {
-  close(): void;
-  checkpoint(mode?: CheckpointMode): Checkpointed;
-  setAutocheckpoint(pages: number): void;
-}
-
-### build/event-log-file.d.ts#EventLogFileOptions
-export interface EventLogFileOptions<E> extends OpenOptions {
-  readonly equal?: Equal<E> | undefined;
-}
-
-### build/event-log-file.d.ts#openEventLog
-export declare function openEventLog<E extends LogRecord>(path: string, parse: Parse<E>, options?: EventLogFileOptions<E>): EventLogFile<E>;
-
-### build/event-log.d.ts#Accept
+### .#Accept
 export type Accept<E, P> = (event: E) => P | undefined;
 
-### build/event-log.d.ts#Appended
+### .#Appended
 export type Appended<E, P> = {
   readonly kind: "added";
   readonly seq: number;
@@ -678,20 +312,230 @@ export type Appended<E, P> = {
   readonly seq: number;
 };
 
-### build/event-log.d.ts#BrokenLogError
+### .#AutocheckpointDatabase
+export type AutocheckpointDatabase = Pick<SqlConnection, "exec">;
+
+### .#BackgroundCheckOptions
+export interface BackgroundCheckOptions extends IntegrityOptions {
+  readonly isolation?: CheckIsolation | undefined;
+  readonly priority?: number | undefined;
+  readonly busyTimeoutMs?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+### .#BrokenLogError
 export declare class BrokenLogError extends Error {
   override readonly name = "BrokenLogError";
   readonly stuck: boolean;
   constructor(message: string, stuck: boolean, cause: unknown);
 }
 
-### build/event-log.d.ts#EVENT_LOG_SCHEMA_VERSION
+### .#CHECKPOINT_EVERY_MS
+export declare const CHECKPOINT_EVERY_MS = 5e3;
+
+### .#CHECK_ISOLATIONS
+export declare const CHECK_ISOLATIONS: readonly ["thread", "process"];
+
+### .#CheckDatabasesOptions
+export interface CheckDatabasesOptions {
+  readonly telemetry?: FolderTelemetry | undefined;
+}
+
+### .#CheckIsolation
+export type CheckIsolation = (typeof CHECK_ISOLATIONS)[number];
+
+### .#CheckedEventLog
+export type CheckedEventLog<E extends LogRecord> = {
+  readonly kind: "created";
+  readonly log: EventLogFile<E>;
+} | {
+  readonly kind: "opened";
+  readonly log: EventLogFile<E>;
+  readonly integrity: Integrity;
+} | {
+  readonly kind: "recovered";
+  readonly log: EventLogFile<E>;
+  readonly cause: RecoveryCause;
+  readonly quarantined: Quarantined;
+  readonly salvage: SalvageCounts;
+} | {
+  readonly kind: "orphan-journal";
+  readonly log: EventLogFile<E>;
+  readonly quarantined: Quarantined;
+};
+
+### .#CheckedEventLogOptions
+export interface CheckedEventLogOptions<E> extends EventLogFileOptions<E> {
+  readonly check?: IntegrityOptions | undefined;
+  readonly quarantine?: QuarantineOptions | undefined;
+}
+
+### .#CheckpointData
+export interface CheckpointData {
+  readonly files: readonly string[];
+  readonly folders: readonly string[];
+  readonly everyMs: number;
+  readonly behindPages: number;
+  readonly slowMs: number;
+}
+
+### .#CheckpointDatabase
+export type CheckpointDatabase = Pick<SqlConnection, "prepare" | "isTransaction">;
+
+### .#CheckpointMode
+export type CheckpointMode = "PASSIVE" | "FULL" | "RESTART" | "TRUNCATE" | "NOOP";
+
+### .#CheckpointNote
+export type CheckpointNote = {
+  readonly kind: "behind";
+  readonly file: string;
+  readonly pages: number;
+  readonly checkpointed: number;
+} | {
+  readonly kind: "caught-up";
+  readonly file: string;
+  readonly pages: number;
+} | {
+  readonly kind: "slow";
+  readonly file: string;
+  readonly ms: number;
+} | {
+  readonly kind: "fault";
+  readonly file: string;
+  readonly message: string;
+};
+
+### .#CheckpointOutcome
+export type CheckpointOutcome = {
+  readonly kind: "copied";
+  readonly path: string;
+  readonly file: string;
+  readonly ms: number;
+  readonly at?: number;
+  readonly busy: boolean;
+  readonly log: number;
+  readonly checkpointed: number;
+} | {
+  readonly kind: "fault";
+  readonly path: string;
+  readonly file: string;
+  readonly ms: number;
+  readonly at?: number;
+  readonly message: string;
+  readonly errcode?: number;
+};
+
+### .#CheckpointPorts
+export interface CheckpointPorts {
+  checkpoint(path: string): Checkpointed;
+  exists(path: string): boolean;
+  list(folder: string): readonly string[];
+  now(): number;
+  at?(): number;
+  note(note: CheckpointNote): void;
+}
+
+### .#CheckpointRequestKind
+export type CheckpointRequestKind = "pause" | "round" | "start-log";
+
+### .#CheckpointRequestTelemetry
+export interface CheckpointRequestTelemetry {
+  end(outcomes: readonly (CheckpointOutcome | LogStartOutcome)[], error?: unknown): void;
+}
+
+### .#CheckpointState
+export interface CheckpointState {
+  readonly behind: Set<string>;
+  readonly faults: Map<string, string>;
+}
+
+### .#CheckpointTelemetry
+export interface CheckpointTelemetry {
+  request(kind: CheckpointRequestKind): CheckpointRequestTelemetry;
+}
+
+### .#CheckpointWorker
+export interface CheckpointWorker {
+  readonly ready: Promise<void>;
+  stop(): Promise<void>;
+  pause(): Promise<void>;
+  resume(): void;
+  round(): Promise<readonly CheckpointOutcome[]>;
+  startLog(): Promise<readonly LogStartOutcome[]>;
+}
+
+### .#CheckpointWorkerOptions
+export interface CheckpointWorkerOptions {
+  readonly files: readonly string[];
+  readonly folders?: readonly string[] | undefined;
+  readonly everyMs?: number | undefined;
+  readonly behindPages?: number | undefined;
+  readonly slowMs?: number | undefined;
+  readonly resourceLimits?: ResourceLimits | undefined;
+  readonly onNote: (note: CheckpointNote) => void;
+  readonly onEnd?: ((error: unknown) => void) | undefined;
+  readonly telemetry?: CheckpointTelemetry | undefined;
+}
+
+### .#Checkpointed
+export interface Checkpointed {
+  readonly busy: boolean;
+  readonly log: number;
+  readonly checkpointed: number;
+}
+
+### .#ChunkOptions
+export interface ChunkOptions {
+  readonly rows?: number;
+  readonly chars?: number;
+  readonly pause?: () => Promise<void>;
+  readonly checkpoint?: boolean;
+}
+
+### .#ClearOptions
+export interface ClearOptions {
+  readonly vacuum?: boolean | undefined;
+}
+
+### .#ColumnDefinitions
+export type ColumnDefinitions = Readonly<Record<string, string>>;
+
+### .#ConfinableDatabase
+export interface ConfinableDatabase {
+  readonly setAuthorizer?: ((callback: ((actionCode: number, arg1: string | null, arg2: string | null, dbName: string | null, triggerOrView: string | null) => number) | null) => void) | undefined;
+}
+
+### .#ConfineUnavailableError
+export declare class ConfineUnavailableError extends Error {
+  override readonly name = "ConfineUnavailableError";
+  readonly code = "CONFINE_UNAVAILABLE";
+  constructor();
+}
+
+### .#CopyDatabasesOptions
+export interface CopyDatabasesOptions extends CheckDatabasesOptions {
+  readonly busyTimeoutMs?: number | undefined;
+}
+
+### .#DEFAULT_AUTOCHECKPOINT_PAGES
+export declare const DEFAULT_AUTOCHECKPOINT_PAGES = 1e3;
+
+### .#DatabaseFacts
+export interface DatabaseFacts {
+  readonly name: string;
+  readonly bytes: number;
+  readonly problem: string | null;
+  readonly fault: SqliteFaultKind | null;
+  readonly rows: Readonly<Record<string, number>>;
+}
+
+### .#EVENT_LOG_SCHEMA_VERSION
 export declare const EVENT_LOG_SCHEMA_VERSION: number;
 
-### build/event-log.d.ts#Equal
+### .#Equal
 export type Equal<E> = (stored: E, event: E) => boolean;
 
-### build/event-log.d.ts#EventLog
+### .#EventLog
 export interface EventLog<E extends LogRecord> {
   read(options?: ReadOptions): Generator<E>;
   entries(options?: ReadOptions): Generator<LogEntry<E>>;
@@ -709,7 +553,19 @@ export interface EventLog<E extends LogRecord> {
   recover(): void;
 }
 
-### build/event-log.d.ts#EventLogOptions
+### .#EventLogFile
+export interface EventLogFile<E extends LogRecord> extends EventLog<E> {
+  close(): void;
+  checkpoint(mode?: CheckpointMode): Checkpointed;
+  setAutocheckpoint(pages: number): void;
+}
+
+### .#EventLogFileOptions
+export interface EventLogFileOptions<E> extends OpenOptions {
+  readonly equal?: Equal<E> | undefined;
+}
+
+### .#EventLogOptions
 export interface EventLogOptions<E> {
   readonly parse: Parse<E>;
   readonly table?: string | undefined;
@@ -717,20 +573,189 @@ export interface EventLogOptions<E> {
   readonly nested?: Nested | undefined;
 }
 
-### build/event-log.d.ts#LogEntry
+### .#FOLD_SNAPSHOT_PART
+export declare const FOLD_SNAPSHOT_PART = "fold-snapshot";
+
+### .#FOLD_SNAPSHOT_SCHEMA_VERSION
+export declare const FOLD_SNAPSHOT_SCHEMA_VERSION = 1;
+
+### .#FoldKey
+export interface FoldKey {
+  readonly version: number;
+  readonly key: string;
+}
+
+### .#FoldMark
+export interface FoldMark {
+  readonly seq: number;
+  readonly id: string;
+}
+
+### .#FoldRow
+export interface FoldRow {
+  readonly part: string;
+  readonly value: string;
+}
+
+### .#FoldSnapshot
+export interface FoldSnapshot {
+  read<T>(key: FoldKey, log: MarkLog, work: (mark: FoldMark, rows: Iterable<FoldRow>) => T): T | undefined;
+  write(key: FoldKey, mark: FoldMark, rows: Iterable<FoldRow>): number;
+  writeInChunks(key: FoldKey, mark: FoldMark, rows: Iterable<FoldRow>, options?: ChunkOptions): Promise<number>;
+  clear(): void;
+}
+
+### .#FoldSnapshotFile
+export interface FoldSnapshotFile extends FoldSnapshot {
+  checkpoint(mode?: CheckpointMode): Checkpointed;
+  setAutocheckpoint(pages: number): void;
+  close(): void;
+}
+
+### .#FolderOperation
+export type FolderOperation = "copy" | "check";
+
+### .#FolderTelemetry
+export interface FolderTelemetry {
+  folder(operation: FolderOperation, work: () => DatabaseFacts[]): DatabaseFacts[];
+  database(operation: FolderOperation, work: () => DatabaseFacts): DatabaseFacts;
+}
+
+### .#Integrity
+export interface Integrity {
+  readonly ok: boolean;
+  readonly problems: readonly string[];
+}
+
+### .#IntegrityError
+export declare class IntegrityError extends Error {
+  override readonly name = "IntegrityError";
+  readonly code = "ERR_SQLITE_ERROR";
+  readonly errcode = 11;
+  readonly errstr = "database disk image is malformed";
+  readonly problems: readonly string[];
+  constructor(problems: readonly string[]);
+}
+
+### .#IntegrityOptions
+export interface IntegrityOptions {
+  readonly quick?: boolean | undefined;
+  readonly limit?: number | undefined;
+}
+
+### .#LOWEST_PRIORITY
+export declare const LOWEST_PRIORITY = 19;
+
+### .#LogEntry
 export interface LogEntry<E> {
   readonly seq: number;
   readonly event: E;
 }
 
-### build/event-log.d.ts#LogRecord
+### .#LogRecord
 export interface LogRecord {
   readonly id: string;
   readonly at: string;
   readonly type: string;
 }
 
-### build/event-log.d.ts#PruneOptions
+### .#LogStart
+export type LogStart = {
+  readonly kind: "started";
+  readonly log: number;
+} | {
+  readonly kind: "held";
+  readonly log: number;
+} | {
+  readonly kind: "busy";
+} | {
+  readonly kind: "pending";
+  readonly log: number;
+  readonly checkpointed: number;
+};
+
+### .#LogStartOutcome
+export type LogStartOutcome = (LogStart & {
+  readonly path: string;
+  readonly file: string;
+  readonly ms: number;
+  readonly at?: number;
+}) | {
+  readonly kind: "fault";
+  readonly path: string;
+  readonly file: string;
+  readonly ms: number;
+  readonly at?: number;
+  readonly message: string;
+  readonly errcode?: number;
+};
+
+### .#MarkLog
+export interface MarkLog {
+  get(id: string): Pick<LogEntry<unknown>, "seq"> | undefined;
+}
+
+### .#MigrateOptions
+export interface MigrateOptions {
+  readonly name?: string | undefined;
+  readonly part?: string | undefined;
+  readonly newer?: Newer | undefined;
+}
+
+### .#Migrated
+export interface Migrated {
+  readonly from: number;
+  readonly to: number;
+}
+
+### .#Migration
+export type Migration<D extends SqlConnection = DatabaseSync> = Migration$1<D>;
+
+### .#NOOP_CHECKPOINT_SQLITE
+export declare const NOOP_CHECKPOINT_SQLITE = "3.51.0";
+
+### .#Nested
+export type Nested = "refuse" | "savepoint";
+
+### .#Newer
+export type Newer = "throw" | "keep";
+
+### .#OpenOptions
+export interface OpenOptions {
+  readonly wal?: WalMode | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly synchronous?: Synchronous | undefined;
+  readonly busyTimeoutMs?: number | undefined;
+  readonly autocheckpointPages?: number | undefined;
+  readonly makeFolder?: boolean | undefined;
+  readonly folderMode?: number | undefined;
+  readonly trace?: SqlTrace | undefined;
+}
+
+### .#OperationFacts
+export interface OperationFacts {
+  readonly operation: string;
+  readonly collection: string;
+}
+
+### .#OperationSpan
+export interface OperationSpan {
+  set(facts: Readonly<Record<string, string | number | boolean>>): void;
+}
+
+### .#Parse
+export type Parse<E> = ((value: unknown) => E) | StandardSchema<E>;
+
+### .#Projected
+export interface Projected {
+  readonly rebuilt: boolean;
+  readonly from: number;
+}
+
+### .#ProjectionOptions
+export type ProjectionOptions<D extends SqlConnection = DatabaseSync> = ProjectionOptions$1<D>;
+
+### .#PruneOptions
 export interface PruneOptions {
   readonly through: string;
   readonly types?: readonly string[] | undefined;
@@ -738,7 +763,7 @@ export interface PruneOptions {
   readonly at?: string | undefined;
 }
 
-### build/event-log.d.ts#PruneRecord
+### .#PruneRecord
 export interface PruneRecord {
   readonly n: number;
   readonly at: string;
@@ -751,20 +776,72 @@ export interface PruneRecord {
   readonly complete: boolean;
 }
 
-### build/event-log.d.ts#ReadOptions
+### .#QuarantineOptions
+export interface QuarantineOptions {
+  readonly folder?: string | undefined;
+  readonly now?: Date | undefined;
+}
+
+### .#Quarantined
+export interface Quarantined {
+  readonly folder: string;
+  readonly database: string | undefined;
+  readonly files: readonly string[];
+}
+
+### .#ReadOptions
 export interface ReadOptions {
   readonly after?: number | undefined;
   readonly types?: readonly string[] | undefined;
   readonly limit?: number | undefined;
 }
 
-### build/event-log.d.ts#RedactOptions
+### .#ReadTransactionDatabase
+export type ReadTransactionDatabase = Pick<SqlConnection, "exec" | "prepare" | "isTransaction">;
+
+### .#Recovered
+export interface Recovered<T> {
+  readonly value: T;
+  readonly quarantined: Quarantined | undefined;
+  readonly fault: SqliteFault | undefined;
+}
+
+### .#RecoveryCause
+export type RecoveryCause = {
+  readonly kind: "integrity";
+  readonly integrity: Integrity;
+} | {
+  readonly kind: "fault";
+  readonly fault: SqliteFault;
+};
+
+### .#RecoveryEntry
+export type RecoveryEntry = {
+  readonly kind: "recovered";
+  readonly id: string;
+  readonly folder: string;
+  readonly at: string;
+  readonly cause: RecoveryCause;
+  readonly salvage: SalvageCounts;
+} | {
+  readonly kind: "orphan-journal";
+  readonly id: string;
+  readonly folder: string;
+  readonly at: string;
+} | {
+  readonly kind: "no-read";
+  readonly id: string;
+  readonly folder: string;
+  readonly problem: string;
+};
+
+### .#RedactOptions
 export interface RedactOptions {
   readonly reason: string;
   readonly at?: string | undefined;
 }
 
-### build/event-log.d.ts#Redaction
+### .#Redaction
 export interface Redaction {
   readonly seq: number;
   readonly id: string;
@@ -774,276 +851,29 @@ export interface Redaction {
   readonly redactedAt: string;
 }
 
-### build/event-log.d.ts#eventLog
-export declare function eventLog<E extends LogRecord>(db: SqlConnection, options: EventLogOptions<E>): EventLog<E>;
-
-### build/faults.d.ts#SQLITE_FAULT_ACTIONS
-export declare const SQLITE_FAULT_ACTIONS: Readonly<Record<SqliteFaultKind, SqliteFaultAction>>;
-
-### build/faults.d.ts#SqliteFault
-export interface SqliteFault {
-  readonly kind: SqliteFaultKind;
-  readonly action: SqliteFaultAction;
-  readonly code: number;
-  readonly extendedCode: number;
-  readonly message: string;
-  readonly error: Error;
-}
-
-### build/faults.d.ts#SqliteFaultAction
-export type SqliteFaultAction = "retry" | "quarantine" | "operator" | "bug";
-
-### build/faults.d.ts#SqliteFaultKind
-export type SqliteFaultKind = "sql" | "internal" | "permission" | "aborted" | "busy" | "locked" | "no-memory" | "read-only" | "interrupted" | "io" | "corrupt" | "not-found" | "full" | "cannot-open" | "protocol" | "schema" | "too-big" | "constraint" | "mismatch" | "misuse" | "no-lfs" | "authorization" | "range" | "not-a-database" | "other";
-
-### build/faults.d.ts#sqliteFault
-export declare function sqliteFault(error: unknown): SqliteFault | undefined;
-
-### build/fold-snapshot-file.d.ts#FoldSnapshotFile
-export interface FoldSnapshotFile extends FoldSnapshot {
-  checkpoint(mode?: CheckpointMode): Checkpointed;
-  setAutocheckpoint(pages: number): void;
-  close(): void;
-}
-
-### build/fold-snapshot-file.d.ts#openFoldSnapshot
-export declare function openFoldSnapshot(path: string, options?: OpenOptions): FoldSnapshotFile;
-
-### build/fold-snapshot.d.ts#ChunkOptions
-export interface ChunkOptions {
-  readonly rows?: number;
-  readonly chars?: number;
-  readonly pause?: () => Promise<void>;
-  readonly checkpoint?: boolean;
-}
-
-### build/fold-snapshot.d.ts#FOLD_SNAPSHOT_PART
-export declare const FOLD_SNAPSHOT_PART = "fold-snapshot";
-
-### build/fold-snapshot.d.ts#FOLD_SNAPSHOT_SCHEMA_VERSION
-export declare const FOLD_SNAPSHOT_SCHEMA_VERSION = 1;
-
-### build/fold-snapshot.d.ts#FoldKey
-export interface FoldKey {
-  readonly version: number;
-  readonly key: string;
-}
-
-### build/fold-snapshot.d.ts#FoldMark
-export interface FoldMark {
-  readonly seq: number;
-  readonly id: string;
-}
-
-### build/fold-snapshot.d.ts#FoldRow
-export interface FoldRow {
-  readonly part: string;
-  readonly value: string;
-}
-
-### build/fold-snapshot.d.ts#FoldSnapshot
-export interface FoldSnapshot {
-  read<T>(key: FoldKey, log: MarkLog, work: (mark: FoldMark, rows: Iterable<FoldRow>) => T): T | undefined;
-  write(key: FoldKey, mark: FoldMark, rows: Iterable<FoldRow>): number;
-  writeInChunks(key: FoldKey, mark: FoldMark, rows: Iterable<FoldRow>, options?: ChunkOptions): Promise<number>;
-  clear(): void;
-}
-
-### build/fold-snapshot.d.ts#MarkLog
-export interface MarkLog {
-  get(id: string): Pick<LogEntry<unknown>, "seq"> | undefined;
-}
-
-### build/fold-snapshot.d.ts#foldSnapshot
-export declare function foldSnapshot(db: SqlConnection): FoldSnapshot;
-
-### build/folder-copy.d.ts#CheckDatabasesOptions
-export interface CheckDatabasesOptions {
-  readonly telemetry?: FolderTelemetry | undefined;
-}
-
-### build/folder-copy.d.ts#CopyDatabasesOptions
-export interface CopyDatabasesOptions extends CheckDatabasesOptions {
-  readonly busyTimeoutMs?: number | undefined;
-}
-
-### build/folder-copy.d.ts#checkDatabases
-export declare function checkDatabases(folder: string, options?: CheckDatabasesOptions): DatabaseFacts[];
-
-### build/folder-copy.d.ts#copyDatabases
-export declare function copyDatabases(from: string, to: string, options?: CopyDatabasesOptions): DatabaseFacts[];
-
-### build/folder-copy.d.ts#databaseFacts
-export declare function databaseFacts(folder: string, name: string): DatabaseFacts;
-
-### build/folder-copy.d.ts#databaseNames
-export declare function databaseNames(folder: string): string[];
-
-### build/folder-facts.d.ts#DatabaseFacts
-export interface DatabaseFacts {
-  readonly name: string;
-  readonly bytes: number;
-  readonly problem: string | null;
-  readonly fault: SqliteFaultKind | null;
-  readonly rows: Readonly<Record<string, number>>;
-}
-
-### build/folder-facts.d.ts#FolderOperation
-export type FolderOperation = "copy" | "check";
-
-### build/folder-facts.d.ts#FolderTelemetry
-export interface FolderTelemetry {
-  folder(operation: FolderOperation, work: () => DatabaseFacts[]): DatabaseFacts[];
-  database(operation: FolderOperation, work: () => DatabaseFacts): DatabaseFacts;
-}
-
-### build/index.d.ts#Migration
-export type Migration<D extends SqlConnection = DatabaseSync> = Migration$1<D>;
-
-### build/index.d.ts#ProjectionOptions
-export type ProjectionOptions<D extends SqlConnection = DatabaseSync> = ProjectionOptions$1<D>;
-
-### build/migrate.d.ts#ColumnDefinitions
-export type ColumnDefinitions = Readonly<Record<string, string>>;
-
-### build/migrate.d.ts#MigrateOptions
-export interface MigrateOptions {
-  readonly name?: string | undefined;
-  readonly part?: string | undefined;
-  readonly newer?: Newer | undefined;
-}
-
-### build/migrate.d.ts#Migrated
-export interface Migrated {
-  readonly from: number;
-  readonly to: number;
-}
-
-### build/migrate.d.ts#Migration
-export type Migration<D extends SqlConnection = SqlConnection> = string | ((db: D) => void);
-
-### build/migrate.d.ts#Newer
-export type Newer = "throw" | "keep";
-
-### build/migrate.d.ts#SCHEMA_VERSIONS_TABLE
+### .#SCHEMA_VERSIONS_TABLE
 export declare const SCHEMA_VERSIONS_TABLE = "schema_versions";
 
-### build/migrate.d.ts#addMissingColumns
-export declare function addMissingColumns(db: SqlConnection, table: string, columns: ColumnDefinitions): string[];
+### .#SLOW_CHECKPOINT_MS
+export declare const SLOW_CHECKPOINT_MS = 5e3;
 
-### build/migrate.d.ts#migrate
-export declare function migrate<D extends SqlConnection>(db: D, migrations: readonly Migration<D>[], options?: MigrateOptions): Migrated;
+### .#SQLITE_FAULT_ACTIONS
+export declare const SQLITE_FAULT_ACTIONS: Readonly<Record<SqliteFaultKind, SqliteFaultAction>>;
 
-### build/migrate.d.ts#schemaVersion
-export declare function schemaVersion(db: SqlConnection, part?: string): number;
-
-### build/migrate.d.ts#tableColumns
-export declare function tableColumns(db: SqlConnection, table: string): string[];
-
-### build/migrate.d.ts#userVersion
-export declare function userVersion(db: SqlConnection): number;
-
-### build/otel.d.ts#CHECKPOINT_REQUEST_DURATION
-export declare const CHECKPOINT_REQUEST_DURATION = "sqlite.checkpoint.request.duration";
-
-### build/otel.d.ts#CheckpointTelemetryOptions
-export interface CheckpointTelemetryOptions {
-  readonly tracer?: Tracer | undefined;
-  readonly meterProvider?: MeterProvider | undefined;
-  readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
-}
-
-### build/otel.d.ts#FOLDER_DATABASE_DURATION
-export declare const FOLDER_DATABASE_DURATION = "sqlite.folder.database.duration";
-
-### build/otel.d.ts#FolderTelemetryOptions
-export type FolderTelemetryOptions = CheckpointTelemetryOptions;
-
-### build/otel.d.ts#SQLITE_TRACER
-export declare const SQLITE_TRACER = "@mark1russell7/sqlite";
-
-### build/otel.d.ts#SqliteTraceOptions
-export interface SqliteTraceOptions {
-  readonly tracer?: Tracer | undefined;
-  readonly namespace?: string | undefined;
-  readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
-}
-
-### build/otel.d.ts#checkpointTelemetry
-export declare function checkpointTelemetry(options?: CheckpointTelemetryOptions): CheckpointTelemetry;
-
-### build/otel.d.ts#folderTelemetry
-export declare function folderTelemetry(options?: FolderTelemetryOptions): FolderTelemetry;
-
-### build/otel.d.ts#sqliteTrace
-export declare function sqliteTrace(options?: SqliteTraceOptions): SqlTrace;
-
-### build/projection.d.ts#Projected
-export interface Projected {
-  readonly rebuilt: boolean;
-  readonly from: number;
-}
-
-### build/projection.d.ts#ProjectionOptions
-export interface ProjectionOptions<D extends SqlConnection = SqlConnection> {
-  readonly version: number;
-  readonly part?: string | undefined;
-  readonly tables?: readonly string[] | undefined;
-  readonly check?: ((db: D) => boolean) | undefined;
-}
-
-### build/projection.d.ts#ensureProjection
-export declare function ensureProjection<D extends SqlConnection>(db: D, schema: Migration<D>, options: ProjectionOptions<D>): Projected;
-
-### build/recovery.d.ts#Integrity
-export interface Integrity {
-  readonly ok: boolean;
+### .#SalvageCounts
+export interface SalvageCounts {
+  readonly kept: number;
+  readonly lost: number;
   readonly problems: readonly string[];
 }
 
-### build/recovery.d.ts#IntegrityError
-export declare class IntegrityError extends Error {
-  override readonly name = "IntegrityError";
-  readonly code = "ERR_SQLITE_ERROR";
-  readonly errcode = 11;
-  readonly errstr = "database disk image is malformed";
-  readonly problems: readonly string[];
-  constructor(problems: readonly string[]);
-}
-
-### build/recovery.d.ts#IntegrityOptions
-export interface IntegrityOptions {
-  readonly quick?: boolean | undefined;
-  readonly limit?: number | undefined;
-}
-
-### build/recovery.d.ts#QuarantineOptions
-export interface QuarantineOptions {
-  readonly folder?: string | undefined;
-  readonly now?: Date | undefined;
-}
-
-### build/recovery.d.ts#Quarantined
-export interface Quarantined {
-  readonly folder: string;
-  readonly database: string | undefined;
-  readonly files: readonly string[];
-}
-
-### build/recovery.d.ts#Recovered
-export interface Recovered<T> {
-  readonly value: T;
-  readonly quarantined: Quarantined | undefined;
-  readonly fault: SqliteFault | undefined;
-}
-
-### build/recovery.d.ts#SalvageOptions
+### .#SalvageOptions
 export interface SalvageOptions<E> {
   readonly parse: Parse<E>;
   readonly table?: string | undefined;
 }
 
-### build/recovery.d.ts#Salvaged
+### .#Salvaged
 export interface Salvaged {
   readonly read: number;
   readonly added: number;
@@ -1057,36 +887,7 @@ export interface Salvaged {
   readonly problems: readonly string[];
 }
 
-### build/recovery.d.ts#Snapshot
-export interface Snapshot {
-  readonly path: string;
-  readonly bytes: number;
-}
-
-### build/recovery.d.ts#SnapshotOptions
-export interface SnapshotOptions {
-  readonly mode?: number | undefined;
-}
-
-### build/recovery.d.ts#checkIntegrity
-export declare function checkIntegrity(db: DatabaseSync, options?: IntegrityOptions): Integrity;
-
-### build/recovery.d.ts#openOrQuarantine
-export declare function openOrQuarantine<T>(path: string, open: (path: string) => T, options?: QuarantineOptions): Recovered<T>;
-
-### build/recovery.d.ts#quarantine
-export declare function quarantine(path: string, options?: QuarantineOptions): Quarantined;
-
-### build/recovery.d.ts#salvageEventLog
-export declare function salvageEventLog<E extends LogRecord>(source: string, target: EventLog<E>, options: SalvageOptions<E>): Salvaged;
-
-### build/recovery.d.ts#snapshot
-export declare function snapshot(db: DatabaseSync, path: string, options?: SnapshotOptions): Snapshot;
-
-### build/schema.d.ts#Parse
-export type Parse<E> = ((value: unknown) => E) | StandardSchema<E>;
-
-### build/schema.d.ts#SchemaError
+### .#SchemaError
 export declare class SchemaError extends TypeError {
   override readonly name = "SchemaError";
   readonly vendor: string;
@@ -1094,7 +895,95 @@ export declare class SchemaError extends TypeError {
   constructor(vendor: string, issues: readonly StandardIssue[]);
 }
 
-### build/schema.d.ts#StandardIssue
+### .#Snapshot
+export interface Snapshot {
+  readonly path: string;
+  readonly bytes: number;
+}
+
+### .#SnapshotOptions
+export interface SnapshotOptions {
+  readonly mode?: number | undefined;
+}
+
+### .#SourcedStatement
+export interface SourcedStatement {
+  readonly sourceSQL: string;
+}
+
+### .#SqlChanges
+export interface SqlChanges {
+  readonly changes: number | bigint;
+  readonly lastInsertRowid: number | bigint;
+}
+
+### .#SqlConnection
+export interface SqlConnection {
+  exec(sql: string): void;
+  prepare(sql: string): SqlStatement;
+  readonly isTransaction: boolean;
+}
+
+### .#SqlJsConnection
+export interface SqlJsConnection extends SqlConnection {
+  close(): void;
+}
+
+### .#SqlJsDatabase
+export interface SqlJsDatabase {
+  exec(sql: string): unknown;
+  prepare(sql: string): SqlJsStatement;
+  getRowsModified(): number;
+  close(): unknown;
+}
+
+### .#SqlJsStatement
+export interface SqlJsStatement {
+  bind(values: SqlJsValue[]): unknown;
+  step(): boolean;
+  getAsObject(): Record<string, unknown>;
+  free(): unknown;
+}
+
+### .#SqlJsValue
+export type SqlJsValue = null | number | string | Uint8Array;
+
+### .#SqlStatement
+export interface SqlStatement {
+  get(...parameters: SqlValue[]): unknown;
+  all(...parameters: SqlValue[]): unknown[];
+  run(...parameters: SqlValue[]): SqlChanges;
+  iterate(...parameters: SqlValue[]): Iterable<unknown>;
+}
+
+### .#SqlTrace
+export interface SqlTrace {
+  statement(facts: () => StatementFacts): StatementSpan | undefined;
+  live?(): boolean;
+  transaction<T>(facts: TransactionFacts, work: () => T): T;
+  operation?<T>(facts: OperationFacts, work: (span: OperationSpan) => T): T;
+}
+
+### .#SqlValue
+export type SqlValue = null | number | bigint | string | Uint8Array;
+
+### .#SqliteFault
+export interface SqliteFault {
+  readonly kind: SqliteFaultKind;
+  readonly action: SqliteFaultAction;
+  readonly code: number;
+  readonly extendedCode: number;
+  readonly message: string;
+  readonly error: Error;
+}
+
+### .#SqliteFaultAction
+export type SqliteFaultAction = "retry" | "quarantine" | "operator" | "bug";
+
+### .#SqliteFaultKind
+export type SqliteFaultKind = "sql" | "internal" | "permission" | "aborted" | "busy" | "locked" | "no-memory" | "read-only" | "interrupted" | "io" | "corrupt" | "not-found" | "full" | "cannot-open" | "protocol" | "schema" | "too-big" | "constraint" | "mismatch" | "misuse" | "no-lfs" | "authorization" | "range" | "not-a-database" | "other";
+
+### .#StandardIssue
 export interface StandardIssue {
   readonly message: string;
   readonly path?: readonly (PropertyKey | {
@@ -1102,7 +991,7 @@ export interface StandardIssue {
   })[] | undefined;
 }
 
-### build/schema.d.ts#StandardResult
+### .#StandardResult
 export type StandardResult<Output> = {
   readonly value: Output;
   readonly issues?: undefined;
@@ -1110,7 +999,7 @@ export type StandardResult<Output> = {
   readonly issues: readonly StandardIssue[];
 };
 
-### build/schema.d.ts#StandardSchema
+### .#StandardSchema
 export interface StandardSchema<Output> {
   readonly "~standard": {
     readonly version: 1;
@@ -1123,105 +1012,7 @@ export interface StandardSchema<Output> {
   };
 }
 
-### build/sqljs.d.ts#SqlJsConnection
-export interface SqlJsConnection extends SqlConnection {
-  close(): void;
-}
-
-### build/sqljs.d.ts#SqlJsDatabase
-export interface SqlJsDatabase {
-  exec(sql: string): unknown;
-  prepare(sql: string): SqlJsStatement;
-  getRowsModified(): number;
-  close(): unknown;
-}
-
-### build/sqljs.d.ts#SqlJsStatement
-export interface SqlJsStatement {
-  bind(values: SqlJsValue[]): unknown;
-  step(): boolean;
-  getAsObject(): Record<string, unknown>;
-  free(): unknown;
-}
-
-### build/sqljs.d.ts#SqlJsValue
-export type SqlJsValue = null | number | string | Uint8Array;
-
-### build/sqljs.d.ts#sqlJsConnection
-export declare function sqlJsConnection(db: SqlJsDatabase): SqlJsConnection;
-
-### build/statements.d.ts#SourcedStatement
-export interface SourcedStatement {
-  readonly sourceSQL: string;
-}
-
-### build/statements.d.ts#StatementSource
-export interface StatementSource<S extends SourcedStatement> {
-  prepare(sql: string): S;
-}
-
-### build/statements.d.ts#eachStatement
-export declare function eachStatement<S extends SourcedStatement>(db: StatementSource<S>, sql: string): Generator<S, void, undefined>;
-
-### build/tables.d.ts#TableFieldKind
-export type TableFieldKind = "text" | "value" | "url" | "day" | "time" | "count" | "order" | readonly string[];
-
-### build/tables.d.ts#TableReference
-export interface TableReference {
-  readonly table: string;
-  readonly field: string;
-}
-
-### build/tables.d.ts#TableSpec
-export interface TableSpec {
-  readonly key: readonly string[];
-  readonly required: Readonly<Record<string, TableFieldKind>>;
-  readonly optional?: Readonly<Record<string, TableFieldKind>>;
-  readonly unique?: readonly string[];
-  readonly references?: Readonly<Record<string, TableReference>>;
-}
-
-### build/tables.d.ts#TableSpecs
-export type TableSpecs = Readonly<Record<string, TableSpec>>;
-
-### build/tables.d.ts#compareRows
-export declare function compareRows(spec: TableSpec, a: object, b: object): number;
-
-### build/tables.d.ts#specProblems
-export declare function specProblems(specs: TableSpecs): string[];
-
-### build/tables.d.ts#tableKey
-export declare function tableKey(spec: TableSpec, row: object): string;
-
-### build/tables.d.ts#tableProblems
-export declare function tableProblems(specs: TableSpecs, rows: Readonly<Record<string, readonly unknown[]>>): string[];
-
-### build/tables.d.ts#tableSql
-export declare function tableSql(specs: TableSpecs): string;
-
-### build/tables.d.ts#tableText
-export declare function tableText(spec: TableSpec, rows: readonly object[]): string;
-
-### build/trace.d.ts#OperationFacts
-export interface OperationFacts {
-  readonly operation: string;
-  readonly collection: string;
-}
-
-### build/trace.d.ts#OperationSpan
-export interface OperationSpan {
-  set(facts: Readonly<Record<string, string | number | boolean>>): void;
-}
-
-### build/trace.d.ts#SqlTrace
-export interface SqlTrace {
-  statement(facts: () => StatementFacts): StatementSpan | undefined;
-  live?(): boolean;
-  transaction<T>(facts: TransactionFacts, work: () => T): T;
-  operation?<T>(facts: OperationFacts, work: (span: OperationSpan) => T): T;
-}
-
-### build/trace.d.ts#StatementFacts
+### .#StatementFacts
 export interface StatementFacts {
   readonly operation: string;
   readonly collection: string | undefined;
@@ -1229,77 +1020,72 @@ export interface StatementFacts {
   readonly batchSize: number | undefined;
 }
 
-### build/trace.d.ts#StatementSpan
+### .#StatementSource
+export interface StatementSource<S extends SourcedStatement> {
+  prepare(sql: string): S;
+}
+
+### .#StatementSpan
 export interface StatementSpan {
   end(error?: unknown): void;
 }
 
-### build/trace.d.ts#TraceableConnection
+### .#SyncedTransactionDatabase
+export type SyncedTransactionDatabase = Pick<SqlConnection, "exec" | "prepare" | "isTransaction">;
+
+### .#Synchronous
+export type Synchronous = "OFF" | "NORMAL" | "FULL" | "EXTRA";
+
+### .#TraceableConnection
 export interface TraceableConnection {
   exec(sql: string): unknown;
   prepare(sql: string): object;
 }
 
-### build/trace.d.ts#TransactionFacts
+### .#TransactionDatabase
+export type TransactionDatabase = Pick<SqlConnection, "exec" | "isTransaction">;
+
+### .#TransactionFacts
 export interface TransactionFacts {
   readonly kind: "write" | "read" | "synced" | "savepoint";
   readonly commit: boolean;
 }
 
-### build/trace.d.ts#statementFacts
-export declare function statementFacts(sql: string): StatementFacts;
-
-### build/trace.d.ts#traceConnection
-export declare function traceConnection<D extends TraceableConnection>(db: D, trace: SqlTrace): D;
-
-### build/transaction.d.ts#Nested
-export type Nested = "refuse" | "savepoint";
-
-### build/transaction.d.ts#ReadTransactionDatabase
-export type ReadTransactionDatabase = Pick<SqlConnection, "exec" | "prepare" | "isTransaction">;
-
-### build/transaction.d.ts#SyncedTransactionDatabase
-export type SyncedTransactionDatabase = Pick<SqlConnection, "exec" | "prepare" | "isTransaction">;
-
-### build/transaction.d.ts#TransactionDatabase
-export type TransactionDatabase = Pick<SqlConnection, "exec" | "isTransaction">;
-
-### build/transaction.d.ts#TransactionOptions
+### .#TransactionOptions
 export interface TransactionOptions {
   readonly onRollbackError?: ((error: unknown) => void) | undefined;
   readonly nested?: Nested | undefined;
   readonly commit?: boolean | undefined;
 }
 
-### build/transaction.d.ts#readTransaction
-export declare function readTransaction<T>(db: ReadTransactionDatabase, work: () => T, options?: TransactionOptions): T;
+### .#UncheckedEventLog
+export type UncheckedEventLog<E extends LogRecord> = Exclude<CheckedEventLog<E>, {
+  readonly kind: "opened";
+}> | {
+  readonly kind: "unchecked";
+  readonly log: EventLogFile<E>;
+};
 
-### build/transaction.d.ts#syncedTransaction
-export declare function syncedTransaction<T>(db: SyncedTransactionDatabase, work: () => T, options?: TransactionOptions): T;
-
-### build/transaction.d.ts#transaction
-export declare function transaction<T>(db: TransactionDatabase, work: () => T, options?: TransactionOptions): T;
-
-### build/warning.d.ts#SQLITE_WARNING
-export declare const SQLITE_WARNING = "SQLite is an experimental feature";
-
-### build/warning.d.ts#WarningTarget
-export interface WarningTarget {
-  emitWarning(warning: string | Error, ...rest: unknown[]): void;
+### .#UncheckedEventLogOptions
+export interface UncheckedEventLogOptions<E> extends Omit<CheckedEventLogOptions<E>, "check"> {
+  readonly check: false;
 }
 
-### build/warning.d.ts#isSqliteWarning
-export declare function isSqliteWarning(warning: string | Error, ...rest: unknown[]): boolean;
+### .#VersionDatabase
+export type VersionDatabase = Pick<SqlConnection, "prepare">;
 
-### build/warning.d.ts#quietSqliteWarning
-export declare function quietSqliteWarning(target?: WarningTarget): () => void;
+### .#WAL_BEHIND_PAGES
+export declare const WAL_BEHIND_PAGES = 16384;
 
-### build/wasm.d.ts#WasmConnection
+### .#WalMode
+export type WalMode = boolean | "when-writable";
+
+### .#WasmConnection
 export interface WasmConnection extends SqlConnection {
   close(): void;
 }
 
-### build/wasm.d.ts#WasmDatabase
+### .#WasmDatabase
 export interface WasmDatabase {
   readonly pointer?: unknown;
   exec(sql: string): unknown;
@@ -1308,7 +1094,7 @@ export interface WasmDatabase {
   close(): unknown;
 }
 
-### build/wasm.d.ts#WasmModule
+### .#WasmModule
 export interface WasmModule {
   readonly capi: {
     sqlite3_get_autocommit(db: unknown): number;
@@ -1316,7 +1102,7 @@ export interface WasmModule {
   };
 }
 
-### build/wasm.d.ts#WasmStatement
+### .#WasmStatement
 export interface WasmStatement {
   bind(values: readonly SqlValue[]): unknown;
   step(): boolean;
@@ -1325,5 +1111,219 @@ export interface WasmStatement {
   finalize(): unknown;
 }
 
-### build/wasm.d.ts#wasmConnection
+### .#addMissingColumns
+export declare function addMissingColumns(db: SqlConnection, table: string, columns: ColumnDefinitions): string[];
+
+### .#checkDatabases
+export declare function checkDatabases(folder: string, options?: CheckDatabasesOptions): DatabaseFacts[];
+
+### .#checkIntegrity
+export declare function checkIntegrity(db: DatabaseSync, options?: IntegrityOptions): Integrity;
+
+### .#checkIntegrityInBackground
+export declare function checkIntegrityInBackground(path: string, options?: BackgroundCheckOptions): Promise<Integrity>;
+
+### .#checkpoint
+export declare function checkpoint(db: CheckpointDatabase, mode?: CheckpointMode): Checkpointed;
+
+### .#checkpointRound
+export declare function checkpointRound(data: CheckpointData, ports: CheckpointPorts, state: CheckpointState): CheckpointOutcome[];
+
+### .#clearDatabase
+export declare function clearDatabase(db: SqlConnection, options?: ClearOptions): string[];
+
+### .#confineToFile
+export declare function confineToFile(db: DatabaseSync | ConfinableDatabase): void;
+
+### .#copyDatabases
+export declare function copyDatabases(from: string, to: string, options?: CopyDatabasesOptions): DatabaseFacts[];
+
+### .#databaseFacts
+export declare function databaseFacts(folder: string, name: string): DatabaseFacts;
+
+### .#databaseNames
+export declare function databaseNames(folder: string): string[];
+
+### .#eachStatement
+export declare function eachStatement<S extends SourcedStatement>(db: StatementSource<S>, sql: string): Generator<S, void, undefined>;
+
+### .#ensureProjection
+export declare function ensureProjection<D extends SqlConnection>(db: D, schema: Migration<D>, options: ProjectionOptions<D>): Projected;
+
+### .#eventLog
+export declare function eventLog<E extends LogRecord>(db: SqlConnection, options: EventLogOptions<E>): EventLog<E>;
+
+### .#foldSnapshot
+export declare function foldSnapshot(db: SqlConnection): FoldSnapshot;
+
+### .#hasNoopCheckpoint
+export declare function hasNoopCheckpoint(db: VersionDatabase): boolean;
+
+### .#listRecoveries
+export declare function listRecoveries(path: string, options?: Pick<QuarantineOptions, "folder">): readonly RecoveryEntry[];
+
+### .#migrate
+export declare function migrate<D extends SqlConnection>(db: D, migrations: readonly Migration<D>[], options?: MigrateOptions): Migrated;
+
+### .#openCheckedEventLog
+export declare function openCheckedEventLog<E extends LogRecord>(path: string, parse: Parse<E>, options: UncheckedEventLogOptions<E>): UncheckedEventLog<E>;
+export declare function openCheckedEventLog<E extends LogRecord>(path: string, parse: Parse<E>, options?: CheckedEventLogOptions<E>): CheckedEventLog<E>;
+
+### .#openDatabase
+export declare function openDatabase(path: string, options?: OpenOptions): DatabaseSync;
+
+### .#openEventLog
+export declare function openEventLog<E extends LogRecord>(path: string, parse: Parse<E>, options?: EventLogFileOptions<E>): EventLogFile<E>;
+
+### .#openFoldSnapshot
+export declare function openFoldSnapshot(path: string, options?: OpenOptions): FoldSnapshotFile;
+
+### .#openOrQuarantine
+export declare function openOrQuarantine<T>(path: string, open: (path: string) => T, options?: QuarantineOptions): Recovered<T>;
+
+### .#quarantine
+export declare function quarantine(path: string, options?: QuarantineOptions): Quarantined;
+
+### .#readTransaction
+export declare function readTransaction<T>(db: ReadTransactionDatabase, work: () => T, options?: TransactionOptions): T;
+
+### .#salvageEventLog
+export declare function salvageEventLog<E extends LogRecord>(source: string, target: EventLog<E>, options: SalvageOptions<E>): Salvaged;
+
+### .#schemaVersion
+export declare function schemaVersion(db: SqlConnection, part?: string): number;
+
+### .#setAutocheckpoint
+export declare function setAutocheckpoint(db: AutocheckpointDatabase, pages: number): void;
+
+### .#snapshot
+export declare function snapshot(db: DatabaseSync, path: string, options?: SnapshotOptions): Snapshot;
+
+### .#sqlJsConnection
+export declare function sqlJsConnection(db: SqlJsDatabase): SqlJsConnection;
+
+### .#sqliteFault
+export declare function sqliteFault(error: unknown): SqliteFault | undefined;
+
+### .#startCheckpointWorker
+export declare function startCheckpointWorker(options: CheckpointWorkerOptions): CheckpointWorker;
+
+### .#statementFacts
+export declare function statementFacts(sql: string): StatementFacts;
+
+### .#syncedTransaction
+export declare function syncedTransaction<T>(db: SyncedTransactionDatabase, work: () => T, options?: TransactionOptions): T;
+
+### .#tableColumns
+export declare function tableColumns(db: SqlConnection, table: string): string[];
+
+### .#traceConnection
+export declare function traceConnection<D extends TraceableConnection>(db: D, trace: SqlTrace): D;
+
+### .#transaction
+export declare function transaction<T>(db: TransactionDatabase, work: () => T, options?: TransactionOptions): T;
+
+### .#userVersion
+export declare function userVersion(db: SqlConnection): number;
+
+### .#wasmConnection
 export declare function wasmConnection(sqlite3: WasmModule, db: WasmDatabase): WasmConnection;
+
+### ./otel#CHECKPOINT_REQUEST_DURATION
+export declare const CHECKPOINT_REQUEST_DURATION = "sqlite.checkpoint.request.duration";
+
+### ./otel#CheckpointTelemetryOptions
+export interface CheckpointTelemetryOptions {
+  readonly tracer?: Tracer | undefined;
+  readonly meterProvider?: MeterProvider | undefined;
+  readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
+}
+
+### ./otel#FOLDER_DATABASE_DURATION
+export declare const FOLDER_DATABASE_DURATION = "sqlite.folder.database.duration";
+
+### ./otel#FolderTelemetryOptions
+export type FolderTelemetryOptions = CheckpointTelemetryOptions;
+
+### ./otel#SQLITE_TRACER
+export declare const SQLITE_TRACER = "@mark1russell7/sqlite";
+
+### ./otel#SqliteTraceOptions
+export interface SqliteTraceOptions {
+  readonly tracer?: Tracer | undefined;
+  readonly namespace?: string | undefined;
+  readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
+}
+
+### ./otel#checkpointTelemetry
+export declare function checkpointTelemetry(options?: CheckpointTelemetryOptions): CheckpointTelemetry;
+
+### ./otel#folderTelemetry
+export declare function folderTelemetry(options?: FolderTelemetryOptions): FolderTelemetry;
+
+### ./otel#sqliteTrace
+export declare function sqliteTrace(options?: SqliteTraceOptions): SqlTrace;
+
+### ./portable#Migration
+export type Migration<D extends SqlConnection = SqlConnection> = string | ((db: D) => void);
+
+### ./portable#ProjectionOptions
+export interface ProjectionOptions<D extends SqlConnection = SqlConnection> {
+  readonly version: number;
+  readonly part?: string | undefined;
+  readonly tables?: readonly string[] | undefined;
+  readonly check?: ((db: D) => boolean) | undefined;
+}
+
+### ./tables#TableFieldKind
+export type TableFieldKind = "text" | "value" | "url" | "day" | "time" | "count" | "order" | readonly string[];
+
+### ./tables#TableReference
+export interface TableReference {
+  readonly table: string;
+  readonly field: string;
+}
+
+### ./tables#TableSpec
+export interface TableSpec {
+  readonly key: readonly string[];
+  readonly required: Readonly<Record<string, TableFieldKind>>;
+  readonly optional?: Readonly<Record<string, TableFieldKind>>;
+  readonly unique?: readonly string[];
+  readonly references?: Readonly<Record<string, TableReference>>;
+}
+
+### ./tables#TableSpecs
+export type TableSpecs = Readonly<Record<string, TableSpec>>;
+
+### ./tables#compareRows
+export declare function compareRows(spec: TableSpec, a: object, b: object): number;
+
+### ./tables#specProblems
+export declare function specProblems(specs: TableSpecs): string[];
+
+### ./tables#tableKey
+export declare function tableKey(spec: TableSpec, row: object): string;
+
+### ./tables#tableProblems
+export declare function tableProblems(specs: TableSpecs, rows: Readonly<Record<string, readonly unknown[]>>): string[];
+
+### ./tables#tableSql
+export declare function tableSql(specs: TableSpecs): string;
+
+### ./tables#tableText
+export declare function tableText(spec: TableSpec, rows: readonly object[]): string;
+
+### ./warning#SQLITE_WARNING
+export declare const SQLITE_WARNING = "SQLite is an experimental feature";
+
+### ./warning#WarningTarget
+export interface WarningTarget {
+  emitWarning(warning: string | Error, ...rest: unknown[]): void;
+}
+
+### ./warning#isSqliteWarning
+export declare function isSqliteWarning(warning: string | Error, ...rest: unknown[]): boolean;
+
+### ./warning#quietSqliteWarning
+export declare function quietSqliteWarning(target?: WarningTarget): () => void;
