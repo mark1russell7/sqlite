@@ -99,7 +99,8 @@ export {
   type CheckDatabasesOptions,
   type CopyDatabasesOptions,
 } from "./folder-copy.ts";
-export type { DatabaseFacts, FolderOperation, FolderTelemetry } from "./folder-facts.ts";
+export { copyFolder } from "./folder-files.ts";
+export type { DatabaseFacts, FileCopy, FolderCopy, FolderOperation, FolderTelemetry } from "./folder-facts.ts";
 export {
   listRecoveries,
   openCheckedEventLog,

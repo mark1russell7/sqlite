@@ -141,3 +141,9 @@ export function sqliteFault(error: unknown): SqliteFault | undefined {
   }
   return undefined;
 }
+
+/** This function gives the code of an error of the file system, for example `ENOENT`, or `undefined` for a different error. */
+export function systemCode(error: unknown): string | undefined {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  return sqliteFault(error) === undefined && typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? code : undefined;
+}

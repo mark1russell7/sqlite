@@ -29,6 +29,7 @@ describe("the entry", () => {
       "clearDatabase",
       "confineToFile",
       "copyDatabases",
+      "copyFolder",
       "databaseFacts",
       "databaseNames",
       "eachStatement",

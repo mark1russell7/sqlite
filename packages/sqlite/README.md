@@ -588,6 +588,7 @@ A power cut, a bad disk or a copy of an open file can break a file. These functi
 | `salvageEventLog(source, log, { parse })` | It reads the readable events of a broken log, and appends them to a new log. The new log also gets the prunes and the redactions. |
 | `snapshot(db, path, { mode })` | It writes a consistent copy of an open database with `VACUUM INTO`, and then replaces the file at the path. With `mode`, for example `0o600`, the file has these rights before its first byte. |
 | `copyDatabases(from, to)` | It copies each database of a folder with `snapshot`, checks each copy, and gives its facts. |
+| `copyFolder(from, to)` | It copies each file of a folder, the databases with `snapshot`, checks each copy, and gives one record for each file. |
 | `checkDatabases(folder)` | It checks each database of a folder, and gives its facts. |
 | `openCheckedEventLog(path, parse)` | It opens a log after a check of its file. It recovers a broken file in steps that a crash does not break. |
 | `listRecoveries(path)` | It gives each recovery of `openCheckedEventLog` from the records in the quarantine folders. |
@@ -722,11 +723,30 @@ const received = checkDatabases("received");
 - The check also finds a last page that is cut. SQLite reads the lost bytes as zeros, and `PRAGMA integrity_check` tells no problem.
 - The two functions are synchronous, and they hold the event loop. Start them in a program of its own, not in a service.
 
+`copyFolder` copies the databases and also each other file at the top of the folder. Use it to move the full state of a service that runs:
+
+```ts
+import { copyFolder } from "@mark1russell7/sqlite";
+
+const { ok, files, skipped } = copyFolder("data", "to-send");
+if (!ok) console.error(files.filter((file) => file.problem !== null));
+```
+
+- A record has the facts of a database, the `kind` (`database` or `file`) and the `code` of an error of the file system, for example `EACCES`.
+- A file with a problem does not stop the copy of the other files. The result is then not `ok`, and the target has no file with that name.
+- Each copy gets its check under a temporary name that ends in `.part`. Only a good copy gets the name of its file.
+- The check of a database reads the integrity and the count of rows of each table in one read transaction.
+- The function copies the bytes of each other file, and then compares them with the file. A program can append to the file during the copy. A different change gives a problem.
+- The function also copies a settings file with a key. To leave such files out, use `copyDatabases`.
+- The `-wal`, `-shm` and `-journal` files of a database get no copy, because the copy of the database has their rows.
+- The function does not go into folders and does not follow links. Their names are in `skipped`.
+
 The option `telemetry` gives the work spans, a duration metric and a log record. `folderTelemetry()` of `@mark1russell7/sqlite/otel` makes it:
 
 - The span `folder copy` or `folder check` is a child of the active span. It has the count of files, their size and the count of problems.
 - Each database gets a child span with its size and its counts of tables and rows.
 - The histogram `sqlite.folder.database.duration` has the time of each database in seconds, with `db.operation.name`. A problem adds `error.type`.
+- Each other file of `copyFolder` gets the child span `folder copy file` with its size. The histogram `sqlite.folder.file.duration` has its time.
 - A problem or an error sets the status ERROR and gives an error record. The `error.type` is the kind of the fault, for example `corrupt`, or the code of the file system, for example `ENOENT`.
 - No span, metric or log record holds a path, the name of a file or a table, or the message of a problem.
 
