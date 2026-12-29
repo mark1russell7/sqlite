@@ -126,12 +126,31 @@ interface Phase {
   readonly span: number;
 }
 
-async function phaseOf<S extends Scenario>(scenario: S, args: ScenarioArgs[S], begin: string, end: string): Promise<Phase> {
-  const run = await complete(scenario, args);
-  const from = markTime(run.stdout, begin);
-  const to = markTime(run.stdout, end);
-  assert(from !== undefined && to !== undefined, `The complete run has no mark "${begin}" or "${end}".${outputOf(run)}`);
-  return { offset: Math.floor(from), span: Math.max(1, Math.ceil(to - from)) };
+/** The complete runs that measure a phase. */
+const PHASE_RUNS = 5;
+
+/**
+ * This function gives the shortest phase of `PHASE_RUNS` complete runs. One slow disk sync makes a phase ten times longer,
+ * and then each stop of the plan comes after the end of the work. A slow run can only make the phase longer, so the
+ * shortest one is the nearest to the work itself.
+ */
+async function phaseOf<S extends Scenario>(
+  scenario: S,
+  argsOf: (run: number) => ScenarioArgs[S] | Promise<ScenarioArgs[S]>,
+  begin: string,
+  end: string,
+): Promise<Phase> {
+  let shortest: Phase | undefined;
+  for (let index = 0; index < PHASE_RUNS; index += 1) {
+    const run = await complete(scenario, await argsOf(index));
+    const from = markTime(run.stdout, begin);
+    const to = markTime(run.stdout, end);
+    assert(from !== undefined && to !== undefined, `The complete run has no mark "${begin}" or "${end}".${outputOf(run)}`);
+    const phase = { offset: Math.floor(from), span: Math.max(1, Math.ceil(to - from)) };
+    if (shortest === undefined || phase.span < shortest.span) shortest = phase;
+  }
+  assert(shortest !== undefined, "No complete run measured the phase.");
+  return shortest;
 }
 
 /** One case of the suite: a plan, the arguments of each run, and the checks after the stop and after the rerun. */
@@ -260,7 +279,7 @@ describe("a stop in a transaction", () => {
   it(
     "keeps each committed transaction and no part of the others, at each stop of a time",
     async () => {
-      const phase = await phaseOf("transaction", { path: freshPath("transaction-phase"), ...timeSize }, "transactions begin", "transactions end");
+      const phase = await phaseOf("transaction", (run) => ({ path: freshPath(`transaction-phase-${run}`), ...timeSize }), "transactions begin", "transactions end");
       const plan = stopPlan({ within: { ms: phase.span }, draws: DRAWS, signals: SIGNALS }, "sqlite/crash/transaction/ms");
       const runs = await runCase(transactionCase(plan, "ms", timeSize, phase.offset));
       expect(runs).toHaveLength(plan.stops.length);
@@ -369,7 +388,7 @@ describe("a stop in a checkpoint", () => {
   it(
     "keeps each transaction of the log after a stop during the TRUNCATE checkpoint, and a rerun empties the log",
     async () => {
-      const phase = await phaseOf("checkpoint", await loggedFile("checkpoint-phase"), "checkpoint begin", "checkpoint end");
+      const phase = await phaseOf("checkpoint", (run) => loggedFile(`checkpoint-phase-${run}`), "checkpoint begin", "checkpoint end");
       const plan = stopPlan({ within: { ms: phase.span }, draws: DRAWS, signals: SIGNALS }, "sqlite/crash/checkpoint/ms");
       const runs = await runCase({
         scenario: "checkpoint",
@@ -445,7 +464,7 @@ describe("a stop in a salvage", () => {
   it(
     "keeps the source, and a rerun adds each missing event with no conflict",
     async () => {
-      const phase = await phaseOf("salvage", { source, target: freshPath("salvage-phase") }, "salvage begin", "salvage end");
+      const phase = await phaseOf("salvage", (run) => ({ source, target: freshPath(`salvage-phase-${run}`) }), "salvage begin", "salvage end");
       const plan = stopPlan({ within: { ms: phase.span }, draws: DRAWS, signals: SIGNALS }, "sqlite/crash/salvage/ms");
       const runs = await runCase({
         scenario: "salvage",
