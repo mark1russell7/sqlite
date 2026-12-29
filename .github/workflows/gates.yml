@@ -97,7 +97,7 @@ jobs:
     timeout-minutes: 10
     permissions: {}
     steps:
-      - uses: mark1russell7/template/.github/actions/gate-summary@9347daa39c940331f40e39677ef6e4fb2546db35 # main
+      - uses: mark1russell7/template/.github/actions/gate-summary@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
         if: ${{ !cancelled() }}
         with:
           gate: speed
@@ -105,7 +105,7 @@ jobs:
             {"changes": {"result": "${{ needs.changes.result }}", "outputs":
             {"match": "${{ contains(needs.changes.outputs.gates, 'scale') }}"}},
             "scale": ${{ toJSON(needs.scale) }}}
-      - uses: mark1russell7/template/.github/actions/gate-summary@9347daa39c940331f40e39677ef6e4fb2546db35 # main
+      - uses: mark1russell7/template/.github/actions/gate-summary@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
         if: ${{ !cancelled() }}
         with:
           gate: speed
@@ -113,7 +113,7 @@ jobs:
             {"changes": {"result": "${{ needs.changes.result }}", "outputs":
             {"match": "${{ contains(needs.changes.outputs.gates, 'trace') }}"}},
             "trace": ${{ toJSON(needs.trace) }}}
-      - uses: mark1russell7/template/.github/actions/gate-summary@9347daa39c940331f40e39677ef6e4fb2546db35 # main
+      - uses: mark1russell7/template/.github/actions/gate-summary@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
         if: ${{ !cancelled() }}
         with:
           needs: >-
@@ -129,7 +129,7 @@ jobs:
     timeout-minutes: 10
     permissions: {}
     steps:
-      - uses: mark1russell7/template/.github/actions/gate-summary@9347daa39c940331f40e39677ef6e4fb2546db35 # main
+      - uses: mark1russell7/template/.github/actions/gate-summary@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
         if: ${{ !cancelled() }}
         with:
           needs: >-
