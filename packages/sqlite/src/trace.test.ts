@@ -2,7 +2,7 @@
 // statement and each transaction. Each test is a probe of one class of bug: a fact that holds a literal, a statement
 // that gives no span or two spans, a span that does not end, or a transaction of the wrong kind.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
 import { readTransaction, syncedTransaction, transaction } from "./transaction.ts";
@@ -43,9 +43,9 @@ describe("statementFacts", () => {
     expect(statementFacts("")).toEqual({ operation: "", collection: undefined, summary: "", batchSize: undefined });
   });
 
-  it("never holds a literal or a parameter, also when the literal looks like SQL", () => {
+  it("never holds a literal or a parameter, also when the literal looks like SQL", async () => {
     const literal = fc.stringMatching(/^[A-Za-z0-9 _.;()'"-]{1,24}$/).map((text) => `Zq${text}`);
-    fc.assert(
+    await fc.assert(
       fc.property(literal, fc.constantFrom("SELECT * FROM t WHERE a = '%'", "INSERT INTO t VALUES ('%', 1)", "UPDATE t SET a = '%'", "DELETE FROM t WHERE a = '%' OR b = X'00'", "SELECT '%' FROM t"), (secret, template) => {
         const sql = template.replaceAll("%", secret.replaceAll("'", "''"));
         expect(JSON.stringify(statementFacts(sql))).not.toContain("Zq");

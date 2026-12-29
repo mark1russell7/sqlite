@@ -215,8 +215,8 @@ describe("copyFolder", () => {
     expect(readdirSync(to)).toEqual(["empty", "ledger.db", "notes-wal", "settings.json"]);
   });
 
-  it("keeps each byte of a file, also of a file that is larger than one read", () => {
-    fc.assert(
+  it("keeps each byte of a file, also of a file that is larger than one read", async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ maxLength: 5000 }), fc.constantFrom(1, 300, 700), (bytes, times) => {
         const from = folder();
         const content = Buffer.concat(Array.from({ length: times }, () => bytes));

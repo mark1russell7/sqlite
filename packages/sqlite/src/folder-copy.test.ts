@@ -207,14 +207,14 @@ describe("checkDatabases", () => {
     expect(checkDatabases(from)).toMatchObject([{ fault: "corrupt", problem: expect.stringContaining("names_name"), rows: {} }]);
   });
 
-  it("finds each cut of a copy at a random size", () => {
+  it("finds each cut of a copy at a random size", async () => {
     const from = folder();
     store(join(from, "store.db"), 200);
     const to = join(folder(), "copy");
     copyDatabases(from, to);
     const whole = readFileSync(join(to, "store.db"));
     // The first 16 bytes stay. A cut that loses them makes a file that is not in the list, so its name is missing.
-    fc.assert(
+    await fc.assert(
       fc.property(fc.integer({ min: 16, max: whole.length - 1 }), (size) => {
         writeFileSync(join(to, "store.db"), whole.subarray(0, size));
         const [facts] = checkDatabases(to);

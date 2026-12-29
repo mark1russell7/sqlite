@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { compareRows, specProblems, tableProblems, tableSql, tableText, type TableFieldKind, type TableSpecs } from "./tables.ts";
 
@@ -132,13 +132,13 @@ const integers = fc.oneof(fc.integer({ min: -2, max: 3 }), fc.maxSafeInteger());
 const isNumber = (kind: TableFieldKind): boolean => kind === "count" || kind === "order";
 
 describe("tableSql", () => {
-  it("agrees with tableProblems on each kind of field, for each value with the type of the column", () => {
+  it("agrees with tableProblems on each kind of field, for each value with the type of the column", async () => {
     const kinds: TableFieldKind[] = ["text", "value", "url", "day", "time", "count", "order", ["a", "client", "'"]];
     let accepted = 0;
     let refused = 0;
     for (const kind of kinds) {
       const specs: TableSpecs = { t: { key: ["id"], required: { id: "order", v: kind } } };
-      fc.assert(
+      await fc.assert(
         fc.property(isNumber(kind) ? integers : texts, (v) => {
           const rows = { t: [{ id: 1, v }] };
           const good = tableProblems(specs, rows).length === 0;
@@ -162,11 +162,11 @@ describe("tableSql", () => {
     }
   });
 
-  it("agrees with tableProblems on the keys, the unique fields and the references, in each order of the tables", () => {
+  it("agrees with tableProblems on the keys, the unique fields and the references, in each order of the tables", async () => {
     const small = fc.constantFrom("a", "b", "c");
     const source = fc.record({ id: small, at: fc.constantFrom("2026-11-13T06:27:24Z", "2026-11-14T06:27:24Z") });
     const usage = fc.record({ package: small, source: small, value: fc.integer({ min: 0, max: 2 }) });
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(source, { maxLength: 3 }), fc.array(small, { maxLength: 3 }), fc.array(usage, { maxLength: 3 }), (sources, names, uses) => {
         const rows = { usage: uses, packages: names.map((name) => ({ name, kind: "client" })), sources };
         expect(accepts(SPECS, rows)).toBe(tableProblems(SPECS, rows).length === 0);

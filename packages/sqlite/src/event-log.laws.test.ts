@@ -1,5 +1,5 @@
 // The laws of the log as a grow-only set. The join of two logs is the append of the events of one log to the other.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { type Appended, type LogRecord } from "./event-log.ts";
 import { openEventLog, type EventLogFile } from "./event-log-file.ts";
@@ -42,8 +42,8 @@ function withLogs<T>(logs: readonly EventLogFile<Fact>[], work: () => T): T {
 }
 
 describe("the join laws of the log", () => {
-  it("is idempotent: a second append of the same events changes nothing", () => {
-    fc.assert(
+  it("is idempotent: a second append of the same events changes nothing", async () => {
+    await fc.assert(
       fc.property(facts, (a) => {
         const log = logOf(a);
         withLogs([log], () => {
@@ -56,8 +56,8 @@ describe("the join laws of the log", () => {
     );
   });
 
-  it("is commutative: the order of arrival changes nothing", () => {
-    fc.assert(
+  it("is commutative: the order of arrival changes nothing", async () => {
+    await fc.assert(
       fc.property(facts, facts, (a, b) => {
         const ab = logOf(a, b);
         const ba = logOf(b, a);
@@ -66,8 +66,8 @@ describe("the join laws of the log", () => {
     );
   });
 
-  it("is associative: copies that exchange their events get the same set", () => {
-    fc.assert(
+  it("is associative: copies that exchange their events get the same set", async () => {
+    await fc.assert(
       fc.property(facts, facts, facts, (a, b, c) => {
         const left = join(join(logOf(a), logOf(b)), logOf(c));
         const right = join(logOf(a), join(logOf(b), logOf(c)));
@@ -76,8 +76,8 @@ describe("the join laws of the log", () => {
     );
   });
 
-  it("is the union: the log has each distinct id one time", () => {
-    fc.assert(
+  it("is the union: the log has each distinct id one time", async () => {
+    await fc.assert(
       fc.property(facts, facts, (a, b) => {
         const log = logOf(a, b);
         withLogs([log], () => {
@@ -97,8 +97,8 @@ describe("conflicts", () => {
     { maxLength: 30 },
   );
 
-  it("keeps the first body of each id, and reports each later different body", () => {
-    fc.assert(
+  it("keeps the first body of each id, and reports each later different body", async () => {
+    await fc.assert(
       fc.property(variants, (events) => {
         const log = openEventLog(":memory:", parse);
         withLogs([log], () => {

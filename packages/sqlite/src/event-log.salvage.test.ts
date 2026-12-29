@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { captureTelemetry } from "@mark1russell7/rigor-testkit/otel";
 import { context } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openCheckedEventLog } from "./checked-log.ts";
 import type { EventLog, LogRecord } from "./event-log.ts";
@@ -190,7 +190,7 @@ describe("the salvage of a pruned and redacted log", () => {
     expect(result.log.appendAll(OLD).map(({ kind }) => kind)).toEqual(["pruned", "redacted", "pruned", "duplicate", "duplicate"]);
   });
 
-  it("gives each append the same result as the broken log, after each sequence of appends, prunes and redactions", () => {
+  it("gives each append the same result as the broken log, after each sequence of appends, prunes and redactions", async () => {
     const event = fc.integer({ min: 0, max: 15 }).map((n) => note(`e${String(n)}`, (n * 7) % 16, n % 3 === 0 ? "x" : "y"));
     const step = fc.oneof(
       { weight: 4, arbitrary: event.map((each) => ({ kind: "append" as const, each })) },
@@ -198,7 +198,7 @@ describe("the salvage of a pruned and redacted log", () => {
       { weight: 1, arbitrary: event.map(({ id }) => ({ kind: "redact" as const, id })) },
     );
     let round = 0;
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(step, { maxLength: 30 }), fc.array(event, { maxLength: 16 }), (steps, late) => {
         source = join(folder, `source-${String(round++)}.db`);
         const from = openEventLog(source, parse, { synchronous: "OFF" });
