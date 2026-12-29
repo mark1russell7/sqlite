@@ -6,11 +6,12 @@
  * - `node bench/trace-cost.ts measure <job> [rounds] [--flip]` starts a paired child for each case and round. It writes
  *   one JSON line for each record, then one line with the computer. With `--flip`, the trace of the candidate waits a
  *   tenth of the time of a read at each statement. The flip shows that the gate blocks a cost. Without `--flip`, the
- *   first rounds also start one child with an SDK for each step of `SDK_STEPS`.
+ *   first rounds also start one child with an SDK for each step of `SDK_STEPS`. Each job starts one child for the worker
+ *   of checkpoints. With `--flip`, each of its requests waits a tenth of a round.
  * - `node bench/trace-cost.ts verdict <folder>` reads each `records.jsonl` in the folder and its folders. The margin
  *   comes from the variable `TRACE_MARGIN`, a ratio above 1 and at most the claim 1.02. Without it, the read only
  *   reports, and it prints the margin of 5 jobs or more. The limits with an SDK come from the variable
- *   `TRACE_SDK_LIMITS`, a JSON object with a ratio for each case of `SDK_CLAIM_CASES`. Each of the two gates writes its
+ *   `TRACE_SDK_LIMITS`, a JSON object with a ratio for each case of `SDK_CLAIM_CASES`. Each of the three gates writes its
  *   gate record into the folder of the variable `GATE_RECORD_DIR`, also for a pass. Without the folder, it writes none.
  */
 import { execFile } from "node:child_process";
@@ -18,11 +19,12 @@ import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { gateRecord, gateRunPlace, writeGateLine, writeGateRecord, type GateRecordCase, type NotSlowerVerdict } from "@mark1russell7/rigor-bench";
+import { gateLine, gateRecord, gateRunPlace, writeGateLine, writeGateRecord, type GateRecordCase, type NotSlowerVerdict } from "@mark1russell7/rigor-bench";
 import { benchEnv } from "@mark1russell7/rigor-bench/fresh";
-import { SDK_STEPS, sdkCost, sdkCostText, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine, verdictRecordCases } from "./trace-cost-gate.ts";
+import { CHECKPOINT_CLAIM, checkpointRead, SDK_STEPS, sdkCost, sdkCostText, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine, verdictRecordCases } from "./trace-cost-gate.ts";
 
 const CHILD = fileURLToPath(new URL("./trace-cost-child.ts", import.meta.url));
+const CHECKPOINT_CHILD = fileURLToPath(new URL("./checkpoint-cost-child.ts", import.meta.url));
 const run = promisify(execFile);
 
 /** This function writes one line to the standard output. */
@@ -63,6 +65,8 @@ async function measure(job: string, rounds: number, flip: boolean): Promise<void
       }
     }
   }
+  const { stdout } = await run(process.execPath, flip ? [CHECKPOINT_CHILD, "--flip"] : [CHECKPOINT_CHILD], { maxBuffer: 1 << 20 });
+  line(JSON.stringify({ record: "checkpoint", job, ...lastJson(stdout) }));
   line(JSON.stringify({ record: "env", job, flip, env: benchEnv() }));
 }
 
@@ -81,6 +85,7 @@ function linesIn(folder: string): unknown[] {
 /** The id and the title of each gate. */
 const TRACE_GATE = { id: "sqlite-trace-cost", title: "sqlite trace cost with no SDK" } as const;
 const SDK_GATE = { id: "sqlite-sdk-cost", title: "sqlite span cost with an SDK" } as const;
+const CHECKPOINT_GATE = { id: "sqlite-checkpoint-cost", title: "sqlite checkpoint signals with no SDK" } as const;
 
 /** This function writes the record of a gate for a reader outside the job. A gate with no cases is a no read. */
 function keepRecord(id: string, title: string, cases: readonly GateRecordCase[]): void {
@@ -122,6 +127,21 @@ function sdkVerdict(lines: readonly unknown[], summary: string | undefined): voi
   closeGate(SDK_GATE.id, "gate with an SDK", read.gate, SDK_GATE.title, "of the time with the trace over its base");
 }
 
+/** This function reads the share of the signals in a round of the worker of checkpoints, prints it and sets the exit code. */
+function checkpointVerdict(lines: readonly unknown[], summary: string | undefined): void {
+  const { id, title } = CHECKPOINT_GATE;
+  const read = checkpointRead(lines);
+  // A job whose child fails stops with an error, so its run is red. No record is thus a no read here.
+  if (read === undefined) return keepRecord(id, title, []);
+  const percent = (share: number): string => `${(share * 100).toFixed(2)} %`;
+  const text = `the signals take ${read.shares.map(({ job, share }) => `${percent(share)} (job ${job})`).join(", ")} of a round. The limit is ${percent(CHECKPOINT_CLAIM)}`;
+  line(`checkpoint round: ${read.gate.outcome}. In a process with no SDK, ${text}.`);
+  if (summary !== undefined) appendFileSync(summary, `The worker of checkpoints, in a process with no SDK: ${text}.\n\n`);
+  writeGateLine(gateLine([{ case: read.gate.case, outcome: read.gate.outcome }], { title, enforced: true, reason: text }));
+  keepRecord(id, title, [read.gate]);
+  if (read.gate.outcome !== "within") process.exitCode = 1;
+}
+
 /** This function reads the jobs of a folder against the margin, prints the read and sets the exit code. */
 function verdict(folder: string): void {
   let lines: unknown[];
@@ -129,7 +149,7 @@ function verdict(folder: string): void {
     lines = linesIn(folder);
   } catch (error) {
     // A job that stopped can leave half a line. The run then fails, and its records say no read.
-    for (const { id, title } of [TRACE_GATE, SDK_GATE]) keepRecord(id, title, []);
+    for (const { id, title } of [TRACE_GATE, SDK_GATE, CHECKPOINT_GATE]) keepRecord(id, title, []);
     throw error;
   }
   const jobs = traceJobs(lines);
@@ -142,6 +162,7 @@ function verdict(folder: string): void {
     rows.push(`| ${item.job} | ${item.case} | ${item.ratio.toFixed(4)} | ${item.aaRatio?.toFixed(4) ?? "none"} | ${item.rounds} |`);
   }
   sdkVerdict(lines, summary);
+  checkpointVerdict(lines, summary);
   const derived = read.derived === undefined ? undefined : Math.exp(read.derived.limit);
   line(JSON.stringify({ record: "run limit", jobs: jobs.length, derived: read.derived, ratio: derived }));
   if (summary !== undefined) appendFileSync(summary, `${rows.join("\n")}\n\nThe run limit of ${jobs.length} jobs: ${derived?.toFixed(4) ?? "none (fewer than 5 jobs)"}. The claim: at most ${TRACE_CLAIM}.\n\n`);

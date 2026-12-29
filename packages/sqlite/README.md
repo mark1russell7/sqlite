@@ -341,6 +341,7 @@ The option `telemetry` gives each `pause`, each `round` and each `startLog` a sp
 - Each file of a round or a log start gets a child span with the times of the worker thread. Thus the work of the thread is in the trace of the caller.
 - A fault of one file makes the request fail. The span then has the status ERROR, the log record is an error record, and `error.type` is the kind of the fault, for example `io`.
 - No span, metric or log record holds a path, the name of a file or the message of a fault.
+- A gate holds the cost in CI: with no SDK, the three signals take less than 1 % of the cheapest round. The workflow `trace-cost.yml` reads the share in 5 jobs.
 
 ## The clear of a database
 

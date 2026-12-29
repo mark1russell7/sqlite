@@ -15,6 +15,9 @@
  * The first rounds of each job also start children with an SDK (`--from <level> --to <level>`). Each child compares two
  * neighbour levels of `TRACE_LEVELS`, so the steps tell where the time of a span goes. Two of the steps have a limit of
  * their own (`SDK_CLAIMS`), and `sdkRead` gives their verdict.
+ *
+ * Each job also measures the share of `checkpointTelemetry()` in a round of the worker of checkpoints, with no SDK
+ * (`checkpoint-cost-child.ts`). `checkpointRead` holds the share of each job below `CHECKPOINT_CLAIM`.
  */
 import { caseRatios, gateLine, notSlowerVerdict, runLimit, type GateLine, type GateRecordCase, type JobRecords, type NotSlowerVerdict, type PairedTime, type RunLimit } from "@mark1russell7/rigor-bench";
 import { median } from "@mark1russell7/rigor-statistics";
@@ -295,6 +298,51 @@ export function sdkRead(lines: readonly unknown[], margins: Readonly<Record<stri
   // A case with no margin cannot come: `sdkMargins` needs each case. The value NaN stops the verdict with an error.
   const gate = notSlowerVerdict(jobs, { margin: (name) => margins[name] ?? Number.NaN, looks: [TRACE_SDK_ROUNDS] });
   return { derived, gate };
+}
+
+/** The claim of the worker of checkpoints: its signals with no SDK take less than 1 % of a round. */
+export const CHECKPOINT_CLAIM = 0.01;
+
+/** The samples of each of the two times in a child of `checkpoint-cost-child.ts`. */
+export const CHECKPOINT_SAMPLES = 40;
+
+/** One line of the records of a job: the median time of a round, and the median time of the signals of a request. */
+export interface CheckpointRecordLine {
+  readonly record: "checkpoint";
+  readonly job: string;
+  readonly roundMs: number;
+  readonly signalMs: number;
+}
+
+/** The share of the signals in a round. */
+export interface CheckpointRead {
+  /** The share of each job, in the order of the records. */
+  readonly shares: readonly { readonly job: string; readonly share: number }[];
+  /** The case of the gate record: the share of the worst job against `CHECKPOINT_CLAIM`. */
+  readonly gate: GateRecordCase;
+}
+
+/** This function tells if a parsed line is a record of the worker of checkpoints. */
+function isCheckpointLine(line: unknown): line is CheckpointRecordLine {
+  if (typeof line !== "object" || line === null) return false;
+  const record = line as Readonly<Record<string, unknown>>;
+  return record["record"] === "checkpoint" && typeof record["job"] === "string";
+}
+
+/**
+ * This function gives the share of the signals in a round for each job, and the verdict of the worst job. It gives
+ * `undefined` when no line is a record of the worker of checkpoints.
+ *
+ * @throws RangeError for a record with a time that is not a number above 0. Such a time gives no share.
+ */
+export function checkpointRead(lines: readonly unknown[]): CheckpointRead | undefined {
+  const shares = lines.filter(isCheckpointLine).map(({ job, roundMs, signalMs }) => {
+    if (![roundMs, signalMs].every((ms) => Number.isFinite(ms) && ms > 0)) throw new RangeError(`The job ${job} gave the times ${roundMs} and ${signalMs}. Each time is a number above 0.`);
+    return { job, share: signalMs / roundMs };
+  });
+  if (shares.length === 0) return undefined;
+  const value = Math.max(...shares.map(({ share }) => share));
+  return { shares, gate: { case: "round", outcome: value < CHECKPOINT_CLAIM ? "within" : "beyond", value, limit: CHECKPOINT_CLAIM, unit: "ratio" } };
 }
 
 /** This function gives the measured ratio of a case in each job that has rounds. */
