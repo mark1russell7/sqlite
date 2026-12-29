@@ -19,12 +19,9 @@ const isNode = (value: unknown): value is Node => typeof value === "object" && v
 const nodeOf = (value: unknown): Node | undefined => (isNode(value) ? value : undefined);
 
 /** The functions of fast-check and of the test kit that give a promise. */
-const PROMISES = /^(?:fc\.(?:assert|sample|statistics|asyncModelRun|scheduledModelRun)|runModel|runModelAsync|checkRelations|checkRelationsAsync)$/;
+const PROMISES = /^fc\.(?:assert|sample|statistics|asyncModelRun|scheduledModelRun)$|(?:^|\.)(?:runModel|checkRelations)(?:Async)?$/;
 /** The functions that wait for the promise of their callback. */
 const RUNNERS = /^(?:it|test|beforeAll|beforeEach|afterAll|afterEach)(?:\.|$)/;
-/** The array methods that lose the promise of their callback. */
-const LOSERS = /\.(?:forEach|filter|find|findIndex|findLast|findLastIndex|some|every|flatMap|reduce|reduceRight|sort|toSorted)$/;
-
 /** This function gives the name of a called function, for example `fc.assert` or `it.each`. */
 function nameOf(callee: Node | undefined): string {
   if (callee?.type === "Identifier") return String(callee["name"]);
@@ -44,12 +41,13 @@ function propertyCalls(sources: Readonly<Record<string, string>>): { readonly co
       if (!isNode(value)) return;
       if (parent !== undefined) parents.set(value, parent);
       if (value.type === "CallExpression") calls.push({ node: value, name: nameOf(nodeOf(value["callee"])), place: placeOf(value) });
-      // A named import of a function hides its calls from this gate.
+      // A named import of fast-check, or a new name for a function of the test kit, hides the calls from this gate.
       const hides = value.type === "ImportDeclaration" && nodeOf(value["source"])?.["value"] === "fast-check" && !/^import (?:type |\* as fc )/.test(source.slice(value.start));
-      if (hides) lost.push(`${placeOf(value)} import`);
+      const renames = value.type === "ImportSpecifier" && PROMISES.test(nameOf(nodeOf(value["imported"]))) && !PROMISES.test(nameOf(nodeOf(value["local"])));
+      if (hides || renames) lost.push(`${placeOf(value)} import`);
       for (const field of Object.values(value)) walk(field, value);
     };
-    walk(parseAst(source, { lang: "ts" }));
+    walk(parseAst(source, { lang: file.endsWith("x") ? "tsx" : "ts" }));
   }
 
   /** The functions with a name that give the promise of a property. Each of their calls gives one too, in each file. */
@@ -83,7 +81,8 @@ function propertyCalls(sources: Readonly<Record<string, string>>): { readonly co
     const name = nameOf(nodeOf(outer["callee"]));
     if (RUNNERS.test(name)) return true;
     if (name === "expect") return reaches(holder);
-    return !LOSERS.test(name) && reaches(outer, name.endsWith(".map"));
+    // A map gives a list of promises. This gate cannot see that a different function waits for its callback.
+    return name.endsWith(".map") && reaches(outer, true);
   };
 
   const done = new Set<Node>();
@@ -102,7 +101,7 @@ describe("the promises of the property tests", () => {
   it("reach the test function in each file of the package", () => {
     const root = join(import.meta.dirname, "..");
     const folders = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !/^(?:\..*|node_modules|build|dist|coverage|reports)$/.test(entry.name));
-    const files = folders.flatMap(({ name }) => readdirSync(join(root, name), { recursive: true, encoding: "utf8" }).map((file) => join(name, file))).filter((file) => file.endsWith(".ts"));
+    const files = folders.flatMap(({ name }) => readdirSync(join(root, name), { recursive: true, encoding: "utf8" }).map((file) => join(name, file))).filter((file) => /\.[cm]?tsx?$/.test(file));
     const { count, lost } = propertyCalls(Object.fromEntries(files.map((file) => [file, readFileSync(join(root, file), "utf8")])));
     expect(lost).toEqual([]);
     expect(count).toBeGreaterThanOrEqual(FLOOR);
@@ -114,13 +113,15 @@ describe("the promises of the property tests", () => {
     ["a failure that the test drops", 'it("a", async () => { await fc.assert(p).catch(() => {}); });'],
     ["a call in the callback of forEach", 'it("a", async () => { await xs.forEach(async (x) => { await fc.assert(x); }); });'],
     ["a call in a list with no Promise.all", 'it("a", async () => { await xs.map(async (x) => { await fc.assert(x); }); });'],
-    ["a call in a callback whose result is lost", 'it("a", async () => { withDb(async () => { await fc.assert(p); }); });'],
+    ["a call in the callback of a different function", 'it("a", async () => { await withDb(async () => { await fc.assert(p); }); });'],
     ["a call in describe", 'describe("a", async () => { await fc.assert(p); });'],
     ["a helper with no await", 'const check = async () => { await fc.assert(p); }; it("a", () => { check(); });'],
     ["a rejection with no await", 'it("a", async () => { expect(() => checkRelations(r)).rejects.toThrow(); });'],
     ["a promise that expect does not wait for", 'it("a", async () => { await expect(fc.assert(p)).toBeDefined(); });'],
     ["a named import", 'import { assert } from "fast-check";'],
     ["a default import", 'import fc from "fast-check";'],
+    ["a new name for a function of the test kit", 'import { runModel as run } from "@mark1russell7/rigor-testkit/model";'],
+    ["a call through the namespace of the test kit", 'it("a", () => { laws.checkRelations(r); });'],
   ])("finds %s", (_, source) => {
     expect(propertyCalls({ "a.ts": source }).lost).toHaveLength(1);
   });
@@ -134,7 +135,6 @@ describe("the promises of the property tests", () => {
     ["an await", 'it("a", async () => { for (const p of ps) await fc.assert(p); });'],
     ["a returned call", 'it.each(rows)("a", () => fc.assert(p));'],
     ["a list that the test waits for", 'it("a", async () => { await Promise.all(ps.map((p) => fc.assert(p))); });'],
-    ["a callback that the test waits for", 'it("a", async () => { await withDb(async () => { await fc.assert(p); }); });'],
     ["a helper that the test waits for", 'function check() { return fc.assert(p); } it("a", async () => { await check(); });'],
     ["a rejection that the test waits for", 'it("a", async () => { await expect(() => fc.assert(p)).rejects.toThrow(); await expect(fc.assert(p)).rejects.toThrow(); });'],
     ["a type import", 'import type { Arbitrary } from "fast-check";'],
