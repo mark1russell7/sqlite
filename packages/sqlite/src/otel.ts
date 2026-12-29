@@ -27,7 +27,7 @@ import {
 } from "@opentelemetry/api";
 import type { CheckpointOutcome, CheckpointRequestKind, CheckpointTelemetry, LogStartOutcome } from "./checkpoint-worker.ts";
 import { sqliteFault } from "./faults.ts";
-import type { DatabaseFacts, FolderOperation, FolderTelemetry } from "./folder-facts.ts";
+import type { DatabaseFacts, FileCopy, FolderOperation, FolderTelemetry } from "./folder-facts.ts";
 import type { OperationFacts, OperationSpan, SqlTrace, StatementFacts, StatementSpan, TransactionFacts } from "./trace.ts";
 
 /** The name of the tracer of this package. */
@@ -351,6 +351,9 @@ function errorType(error: unknown): string {
 /** The name of the histogram of the time of the copy or the check of each database of a folder, in seconds. */
 export const FOLDER_DATABASE_DURATION = "sqlite.folder.database.duration";
 
+/** The name of the histogram of the time of the copy of each file of a folder that is not a database, in seconds. */
+export const FOLDER_FILE_DURATION = "sqlite.folder.file.duration";
+
 /** The options of `folderTelemetry`: the tracer, the meter provider and the logger provider. */
 export type FolderTelemetryOptions = CheckpointTelemetryOptions;
 
@@ -363,14 +366,14 @@ function folderErrorType(error: unknown): string {
   return sqliteFault(error) === undefined && typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? code : errorType(error);
 }
 
-/** This function gives the `error.type` of the problem of a database, or `undefined` for a good database. */
-function problemType(facts: DatabaseFacts): string | undefined {
-  return facts.problem === null ? undefined : (facts.fault ?? "_OTHER");
+/** This function gives the `error.type` of the problem of a database or a different file, or `undefined` for a good one. */
+function problemType(facts: DatabaseFacts & Partial<Pick<FileCopy, "code">>): string | undefined {
+  return facts.problem === null ? undefined : (facts.fault ?? facts.code ?? "_OTHER");
 }
 
 /**
  * This function gives the telemetry of the work on the databases of a folder, for the option `telemetry` of
- * `copyDatabases` and `checkDatabases`.
+ * `copyDatabases`, `checkDatabases` and `copyFolder`.
  *
  * - The work on a folder gets an INTERNAL span, a child of the active span. The name is `folder copy` or `folder check`.
  *   The attributes are `db.system.name` and `db.operation.name`. The result adds the count of files
@@ -382,6 +385,8 @@ function problemType(facts: DatabaseFacts): string | undefined {
  *   has the kind of the first problem.
  * - Each database adds its time in seconds to the histogram `FOLDER_DATABASE_DURATION`, with `db.system.name` and
  *   `db.operation.name`. A database with a problem also has `error.type`.
+ * - Each other file of `copyFolder` gets the child span `folder copy file` with `sqlite.file.bytes`, and adds its time to the
+ *   histogram `FOLDER_FILE_DURATION`. Its `error.type` can be a code of the file system, for example `EACCES`.
  * - The work on a folder emits one log record through `@mark1russell7/otel-ts/log` in the context of its span. The level is
  *   INFO, and ERROR with the error record for a problem.
  * - No span, metric or log record holds a path, the name of a file or a table, or the message of a problem.
@@ -394,6 +399,11 @@ export function folderTelemetry(options: FolderTelemetryOptions = {}): FolderTel
   const duration = meter.createHistogram(FOLDER_DATABASE_DURATION, {
     unit: "s",
     description: "The time of the copy or the check of one database of a folder.",
+    advice: { explicitBucketBoundaries: DURATION_BUCKETS },
+  });
+  const fileDuration = meter.createHistogram(FOLDER_FILE_DURATION, {
+    unit: "s",
+    description: "The time of the copy of one file of a folder that is not a database.",
     advice: { explicitBucketBoundaries: DURATION_BUCKETS },
   });
   const log = diagnostics(SQLITE_TRACER, options.loggerProvider === undefined ? {} : { provider: options.loggerProvider });
@@ -449,6 +459,14 @@ export function folderTelemetry(options: FolderTelemetryOptions = {}): FolderTel
       };
       return observed(`folder ${operation} database`, base, work, read, ({ problem }) => {
         duration.record((performance.now() - from) / 1000, problem === undefined ? base : { ...base, "error.type": problem });
+      });
+    },
+    file(operation: FolderOperation, work: () => FileCopy): FileCopy {
+      const base = { "db.system.name": "sqlite", "db.operation.name": operation };
+      const from = performance.now();
+      const read = (file: FileCopy): FolderResult => ({ facts: { "sqlite.file.bytes": file.bytes }, problem: problemType(file) });
+      return observed(`folder ${operation} file`, base, work, read, ({ problem }) => {
+        fileDuration.record((performance.now() - from) / 1000, problem === undefined ? base : { ...base, "error.type": problem });
       });
     },
   };

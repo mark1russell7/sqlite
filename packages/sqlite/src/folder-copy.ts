@@ -14,12 +14,13 @@ import { openDatabase } from "./database.ts";
 import { sqliteFault } from "./faults.ts";
 import type { DatabaseFacts, FolderTelemetry } from "./folder-facts.ts";
 import { checkIntegrity, IntegrityError, messageOf, snapshot } from "./recovery.ts";
+import { readTransaction } from "./transaction.ts";
 
 /** The first bytes of each SQLite database that has a page. */
 const MAGIC = Buffer.from("SQLite format 3\0", "latin1");
 
 /** The time in milliseconds that a copy waits for the lock of a different connection, when the options give none. */
-const COPY_BUSY_TIMEOUT_MS = 10_000;
+export const COPY_BUSY_TIMEOUT_MS: number = 10_000;
 
 /** The options of `checkDatabases`. */
 export interface CheckDatabasesOptions {
@@ -34,10 +35,10 @@ export interface CopyDatabasesOptions extends CheckDatabasesOptions {
 }
 
 /** The telemetry of a call with no telemetry: it does the work. */
-const NO_TELEMETRY: FolderTelemetry = { folder: (_operation, work) => work(), database: (_operation, work) => work() };
+export const NO_TELEMETRY: FolderTelemetry = { folder: (_operation, work) => work(), database: (_operation, work) => work() };
 
 /** This function tells if a file starts with the first bytes of a SQLite database. */
-function isDatabase(path: string): boolean {
+export function isDatabase(path: string): boolean {
   const file = openSync(path, "r");
   try {
     const head = Buffer.alloc(MAGIC.length);
@@ -64,6 +65,9 @@ export function databaseNames(folder: string): string[] {
  * This function reads the facts of one database of a folder, on a read-only connection. A database that does not open or
  * does not pass its integrity check gives a problem, not an error. A file that is not there gives an error.
  *
+ * The check and all the counts read one state, in one read transaction. Thus the counts agree with each other also while a
+ * program writes to the database.
+ *
  * The function also finds a file whose last page is not complete. The integrity check of SQLite does not find it.
  *
  * The rows of a virtual table are in its own tables, for example the tables of a text index. The facts have these tables,
@@ -78,21 +82,23 @@ export function databaseFacts(folder: string, name: string): DatabaseFacts {
   try {
     const db = openDatabase(path, { readOnly: true });
     try {
-      const integrity = checkIntegrity(db);
-      if (!integrity.ok) throw new IntegrityError(integrity.problems);
-      // SQLite reads the lost end of a cut last page as zeros, and its integrity check does not tell it
-      const pageBytes = Number(db.prepare("PRAGMA page_size").get()?.["page_size"]);
-      if (bytes % pageBytes !== 0) throw new IntegrityError([`The file has ${bytes} bytes. That is not a full number of pages of ${pageBytes} bytes, so the last page is cut.`]);
-      // The names of the own tables of SQLite start with sqlite_. In LIKE, a _ with no escape is each character.
-      const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name").all();
-      // Object.fromEntries keeps a table with the name __proto__. An assignment to such a key does not.
-      const rows = Object.fromEntries(
-        tables.map((row) => {
-          const table = String(row["name"]);
-          return [table, Number(db.prepare(`SELECT count(*) AS n FROM "${table.replaceAll('"', '""')}"`).get()?.["n"])];
-        }),
-      );
-      return { name, bytes, problem: null, fault: null, rows };
+      return readTransaction(db, () => {
+        const integrity = checkIntegrity(db);
+        if (!integrity.ok) throw new IntegrityError(integrity.problems);
+        // SQLite reads the lost end of a cut last page as zeros, and its integrity check does not tell it
+        const pageBytes = Number(db.prepare("PRAGMA page_size").get()?.["page_size"]);
+        if (bytes % pageBytes !== 0) throw new IntegrityError([`The file has ${bytes} bytes. That is not a full number of pages of ${pageBytes} bytes, so the last page is cut.`]);
+        // The names of the own tables of SQLite start with sqlite_. In LIKE, a _ with no escape is each character.
+        const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name").all();
+        // Object.fromEntries keeps a table with the name __proto__. An assignment to such a key does not.
+        const rows = Object.fromEntries(
+          tables.map((row) => {
+            const table = String(row["name"]);
+            return [table, Number(db.prepare(`SELECT count(*) AS n FROM "${table.replaceAll('"', '""')}"`).get()?.["n"])];
+          }),
+        );
+        return { name, bytes, problem: null, fault: null, rows };
+      });
     } finally {
       db.close();
     }
