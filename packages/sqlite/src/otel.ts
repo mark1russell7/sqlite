@@ -26,7 +26,7 @@ import {
   type Tracer,
 } from "@opentelemetry/api";
 import type { CheckpointOutcome, CheckpointRequestKind, CheckpointTelemetry, LogStartOutcome } from "./checkpoint-worker.ts";
-import { sqliteFault } from "./faults.ts";
+import { sqliteFault, systemCode } from "./faults.ts";
 import type { DatabaseFacts, FileCopy, FolderOperation, FolderTelemetry } from "./folder-facts.ts";
 import type { OperationFacts, OperationSpan, SqlTrace, StatementFacts, StatementSpan, TransactionFacts } from "./trace.ts";
 
@@ -362,8 +362,7 @@ export type FolderTelemetryOptions = CheckpointTelemetryOptions;
  * and an error of the file system gives its code, for example `ENOENT`.
  */
 function folderErrorType(error: unknown): string {
-  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
-  return sqliteFault(error) === undefined && typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? code : errorType(error);
+  return systemCode(error) ?? errorType(error);
 }
 
 /** This function gives the `error.type` of the problem of a database or a different file, or `undefined` for a good one. */

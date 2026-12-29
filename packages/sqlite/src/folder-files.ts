@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { openDatabase } from "./database.ts";
-import { sqliteFault } from "./faults.ts";
+import { sqliteFault, systemCode } from "./faults.ts";
 import { COPY_BUSY_TIMEOUT_MS, databaseFacts, isDatabase, NO_TELEMETRY, type CopyDatabasesOptions } from "./folder-copy.ts";
 import type { FileCopy, FolderCopy } from "./folder-facts.ts";
 import { messageOf, snapshot, syncFolder } from "./recovery.ts";
@@ -94,10 +94,17 @@ function copyBytes(source: string, target: string): number {
   }
 }
 
-/** This function gives the code of an error of the file system, or `null`. */
-function systemCode(error: unknown): string | null {
-  const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
-  return sqliteFault(error) === undefined && code !== undefined && /^E[A-Z0-9]+$/.test(code) ? code : null;
+/** This function gives the error for a name that is in use in the target. */
+const inUse = (name: string, to: string): Error => new Error(`The file ${name} is already in ${to}. Give an empty folder, because the copy replaces no file.`);
+
+/** This function removes the temporary file of a bad copy, and gives the problem. A file that stays goes into the text of the problem. */
+function withoutTemporary(path: string, problem: string): string {
+  try {
+    rmSync(path, { force: true });
+    return problem;
+  } catch (error) {
+    return `${problem} The temporary file ${path} stays: ${messageOf(error)}`;
+  }
 }
 
 /** This function makes the copy of one file with `write`, and gives the copy the name of the file when its record has no problem. An error goes into the record. */
@@ -105,12 +112,13 @@ function copyOne(to: string, name: string, kind: FileCopy["kind"], write: (tempo
   const temporary = `${name}.${randomUUID().slice(0, 8)}.part`;
   try {
     const record = { ...write(temporary), name, kind, code: null };
-    if (record.problem === null) renameSync(join(to, temporary), join(to, name));
+    if (record.problem !== null) return { ...record, problem: withoutTemporary(join(to, temporary), record.problem) };
+    // Two names can be one name in the target, and a different program can make a file there during the copy
+    if (existsSync(join(to, name))) throw inUse(name, to);
+    renameSync(join(to, temporary), join(to, name));
     return record;
   } catch (error) {
-    return { name, kind, bytes: 0, problem: messageOf(error), fault: sqliteFault(error)?.kind ?? null, code: systemCode(error), rows: {} };
-  } finally {
-    rmSync(join(to, temporary), { force: true });
+    return { name, kind, bytes: 0, problem: withoutTemporary(join(to, temporary), messageOf(error)), fault: sqliteFault(error)?.kind ?? null, code: systemCode(error) ?? null, rows: {} };
   }
 }
 
@@ -124,7 +132,8 @@ function copyOne(to: string, name: string, kind: FileCopy["kind"], write: (tempo
  * - Each other file gets a copy of its bytes, also a settings file with a key. A program can append to such a file during
  *   the copy. A different change gives the record a problem.
  * - A file with a problem does not stop the function. The result is then not `ok`, and the target has no file with that name.
- * - The function replaces no file. It throws before the first copy when the target has a file with one of the names.
+ * - The function replaces no file. It throws before the first copy when the target has a file with one of the names. A file
+ *   that gets such a name during the copy gives the record a problem.
  * - A new target folder and each copy have rights for the owner only. Windows does not use these rights.
  *
  * The function does not go into folders and does not follow links. Their names are in `skipped`. The states of two files can
@@ -158,7 +167,7 @@ export function copyFolder(from: string, to: string, options: CopyDatabasesOptio
     skipped = entries.skipped;
     mkdirSync(to, { recursive: true, mode: 0o700 });
     const there = entries.files.find(({ name }) => existsSync(join(to, name)));
-    if (there !== undefined) throw new Error(`The file ${there.name} is already in ${to}. Give an empty folder, because the copy replaces no file.`);
+    if (there !== undefined) throw inUse(there.name, to);
     for (const { name, kind } of entries.files) {
       if (kind === "database") {
         // The telemetry gives back the result of the work, and its type has only the facts

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
+import { seedOf } from "@mark1russell7/rigor-generators";
 import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "./database.ts";
@@ -40,7 +41,7 @@ function store(path: string, rows: number): void {
 }
 
 /** The step that runs one time, at the next sync of a file to the disk. The copy of a file does the sync between its write and its check. */
-const sync = vi.hoisted((): { step: (() => void) | undefined } => ({ step: undefined }));
+const sync = vi.hoisted((): { step: (() => void) | undefined; held: boolean } => ({ step: undefined, held: false }));
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -50,7 +51,11 @@ vi.mock("node:fs", async (original) => {
     step?.();
     fs.fsyncSync(file);
   };
-  return { ...fs, fsyncSync };
+  const rmSync: typeof fs.rmSync = (path, options) => {
+    if (sync.held && String(path).endsWith(".part")) throw Object.assign(new Error("EBUSY: the file is in use"), { code: "EBUSY" });
+    fs.rmSync(path, options);
+  };
+  return { ...fs, fsyncSync, rmSync };
 });
 
 function onSync(step: () => void): void {
@@ -61,6 +66,8 @@ const byName = (files: readonly FileCopy[], name: string): FileCopy | undefined 
 const mode = (path: string): number => statSync(path).mode & 0o777;
 
 afterEach(() => {
+  sync.step = undefined;
+  sync.held = false;
   for (const db of opened.splice(0)) db.close();
   for (const made of folders.splice(0)) rmSync(made, { recursive: true, force: true, maxRetries: 5 });
 });
@@ -221,7 +228,7 @@ describe("copyFolder", () => {
         expect(readFileSync(join(to, "file.bin")).equals(content)).toBe(true);
       }),
       // The last example is larger than two reads
-      { numRuns: 40, examples: [[new Uint8Array(3000).map((_, at) => at % 251), 700]] },
+      { seed: seedOf("folder files bytes"), numRuns: 40, examples: [[new Uint8Array(3000).map((_, at) => at % 251), 700]] },
     );
   });
 
@@ -254,6 +261,30 @@ describe("copyFolder", () => {
     expect(ok).toBe(false);
     expect(files[0]).toMatchObject({ name: "a.db", kind: "database", problem: expect.stringContaining("the last page is cut"), rows: {} });
     expect(readdirSync(to)).toEqual(["b.txt"]);
+  });
+
+  it("does not replace a file that gets the name during the copy", () => {
+    const from = folder();
+    writeFileSync(join(from, "a.txt"), "new");
+    writeFileSync(join(from, "b.txt"), "new");
+    const to = join(folder(), "copy");
+    onSync(() => writeFileSync(join(to, "a.txt"), "old"));
+    const { ok, files } = copyFolder(from, to);
+    expect(ok).toBe(false);
+    expect(files.map(({ name, problem }) => [name, problem])).toEqual([["a.txt", expect.stringContaining("a.txt is already in")], ["b.txt", null]]);
+    expect(readdirSync(to)).toEqual(["a.txt", "b.txt"]);
+    expect(readFileSync(join(to, "a.txt"), "utf8")).toBe("old");
+  });
+
+  it("goes on when the temporary file of a bad copy does not go away, and tells it", () => {
+    const from = folder();
+    writeFileSync(join(from, "a.txt"), "one");
+    writeFileSync(join(from, "b.txt"), "one");
+    onSync(() => writeFileSync(join(from, "a.txt"), "two"));
+    sync.held = true;
+    const { ok, files } = copyFolder(from, join(folder(), "copy"));
+    expect(ok).toBe(false);
+    expect(files.map(({ name, problem }) => [name, problem])).toEqual([["a.txt", expect.stringMatching(/changed during the copy.*\.part stays: EBUSY/)], ["b.txt", null]]);
   });
 
   it.runIf(RIGHTS)("gives a record to a file that it cannot read", () => {
