@@ -108,18 +108,18 @@ jobs:
           esac
           dir="$RUNNER_TEMP/mongo"
           mkdir -p "$dir/server" "$dir/tools"
-          server="$(curl -fsSL https://downloads.mongodb.org/full.json | jq -c --arg t "$target" '
+          server="$(curl --max-time 120 -fsSL https://downloads.mongodb.org/full.json | jq -c --arg t "$target" '
             [.versions[] | select(.production_release == true and (.version | test("^7\\.0\\.[0-9]+$")))
               | {version, d: (.downloads[] | select(.target == $t and .arch == "x86_64" and .edition == "base"))}]
             | sort_by(.version | split(".") | map(tonumber)) | last | {version, url: .d.archive.url, sha256: .d.archive.sha256}')"
-          tool="$(curl -fsSL https://downloads.mongodb.org/tools/db/release.json | jq -c --arg t "$tools" '
+          tool="$(curl --max-time 120 -fsSL https://downloads.mongodb.org/tools/db/release.json | jq -c --arg t "$tools" '
             .versions[0] | {version, d: (.downloads[] | select(.name == $t and .arch == "x86_64"))} | {version, url: .d.archive.url, sha256: .d.archive.sha256}')"
           echo "MongoDB: $server"; echo "Tools: $tool"
           for spec in "server:$server" "tools:$tool"; do
             name="${spec%%:*}"; json="${spec#*:}"
             url="$(jq -r .url <<< "$json")"; sum="$(jq -r .sha256 <<< "$json")"
             [[ "$url" == https://* && "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no download of $name: $json"; exit 1; }
-            curl -fsSL -o "$dir/$name.$ext" "$url"
+            curl --max-time 120 -fsSL -o "$dir/$name.$ext" "$url"
             echo "$sum  $dir/$name.$ext" | sha256sum -c -
             if [ "$ext" = zip ]; then 7z x -y -bd -o"$dir/$name" "$dir/$name.$ext" > /dev/null; else tar -xzf "$dir/$name.$ext" -C "$dir/$name"; fi
           done
