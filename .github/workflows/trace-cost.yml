@@ -62,13 +62,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: mark1russell7/template/.github/actions/setup-pnpm@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
+      - uses: mark1russell7/template/.github/actions/setup-pnpm@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
       # One Node.js for each run: the margin comes from the jobs of this Node.js and its SQLite
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: pnpm
-      - uses: mark1russell7/template/.github/actions/pnpm-install@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
+      - uses: mark1russell7/template/.github/actions/pnpm-install@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
       - name: Measure the cost of the trace on this runner
         env:
           JOB: ${{ matrix.job }}
@@ -95,19 +95,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: mark1russell7/template/.github/actions/setup-pnpm@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
+      - uses: mark1russell7/template/.github/actions/setup-pnpm@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: pnpm
-      - uses: mark1russell7/template/.github/actions/pnpm-install@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
+      - uses: mark1russell7/template/.github/actions/pnpm-install@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: trace-cost-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/trace-cost
       # The folder of the gate records (gate-run/1). The read below writes one record for each gate.
       # A flip blocks on purpose, so its records are not kept: a reader takes the newest run of each gate as the state of main
-      - uses: mark1russell7/template/.github/actions/gate-record@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
+      - uses: mark1russell7/template/.github/actions/gate-record@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
         if: ${{ !inputs.flip }}
         with:
           mode: start
@@ -127,7 +127,7 @@ jobs:
           TRACE_SDK_LIMITS: '{"span get":2.36,"span all":1.66,"own get":1.11,"own all":1.12}'
         run: node packages/sqlite/bench/trace-cost.ts verdict "$RUNNER_TEMP/trace-cost"
       # The records of the gates, kept as the artifact gate-run-trace-cost. A read of the speed gates finds it by this name
-      - uses: mark1russell7/template/.github/actions/gate-record@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
+      - uses: mark1russell7/template/.github/actions/gate-record@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
         if: ${{ always() && !inputs.flip }}
         with:
           mode: upload
@@ -143,7 +143,7 @@ jobs:
     timeout-minutes: 10
     permissions: {}
     steps:
-      - uses: mark1russell7/template/.github/actions/gate-summary@5ed5ba9613f48fce4c744bfbbced960d026438ac # main
+      - uses: mark1russell7/template/.github/actions/gate-summary@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
         with:
           needs: ${{ toJSON(needs) }}
           gate: speed
