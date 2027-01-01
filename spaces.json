@@ -1,0 +1,16 @@
+{
+  "$comment": "The release train writes this file from the spaces of canon. Do not change it by hand.",
+  "space": "space.core",
+  "guards": {
+    "space.core": ["ci", "security", "pull-request"]
+  },
+  "packages": {
+    "@mark1russell7/cue": null,
+    "@mark1russell7/lag": null,
+    "@mark1russell7/lag-hud": null,
+    "@mark1russell7/splay": null,
+    "async-browser-context": null,
+    "page-lifecycle-tracker": null
+  },
+  "vets": []
+}
