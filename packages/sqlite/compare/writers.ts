@@ -36,8 +36,10 @@ export interface WriterPlan {
 
 /** This function starts one writer child. */
 export function startWriter(place: Place, plan: WriterPlan): Running {
-  // The writer gets the flags of this process, because Node.js 22 strips the types of TypeScript only with a flag
-  const args = [...process.execArgv, WRITER, "--arm", place.arm, "--dir", place.dir, "--events", String(place.events)];
+  // The writer gets the flags of this process. Node.js 22.13 strips the types of TypeScript only with a flag, and a parent
+  // that does not strip them, for example vitest, does not have the flag.
+  const strip = process.features.typescript === false ? ["--experimental-strip-types"] : [];
+  const args = [...process.execArgv, ...strip, WRITER, "--arm", place.arm, "--dir", place.dir, "--events", String(place.events)];
   args.push("--writer", String(plan.writer), "--writes", String(plan.writes), "--run", plan.run);
   if (place.mongoUri !== undefined) args.push("--mongo-uri", place.mongoUri);
   if (plan.stopOnError === true) args.push("--stop-on-error");
