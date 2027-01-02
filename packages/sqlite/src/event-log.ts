@@ -203,7 +203,8 @@ export interface EventLog<E extends LogRecord> {
    * The log turns the pragma `secure_delete` on for its connection. Thus its writes leave no old body in the free space of
    * the file. Two places can keep a copy of the body:
    *
-   * - A WAL file keeps it until a checkpoint. Do a checkpoint with the mode `TRUNCATE` after the redaction.
+   * - The database file and its WAL file keep it until a checkpoint. Do a checkpoint with the mode `TRUNCATE` after the
+   *   redaction. When its result has `busy`, a different connection held the files. Then do the checkpoint again later.
    * - A file that a connection wrote with `secure_delete` off can have it in its free space. Version 0.10.11 and earlier
    *   of this package wrote such files. Do `eraseFreeSpace` one time after the redaction.
    *

@@ -50,6 +50,30 @@ function left(file = path): number[] {
 }
 
 describe("a redaction", () => {
+  it("keeps the body in the database file while a reader holds it, and the checkpoint tells busy", () => {
+    const log = openEventLog(path, parse);
+    const reader = openDatabase(path);
+    const inFile = (): boolean => readFileSync(path).includes(secret(1));
+    try {
+      log.append(note(1));
+      log.checkpoint("TRUNCATE");
+      reader.exec("BEGIN");
+      reader.prepare("SELECT count(*) FROM events").get();
+      log.redact(note(1).id, { reason: "erase" });
+      expect(inFile()).toBe(true);
+      expect(log.checkpoint("TRUNCATE").busy).toBe(true);
+      expect(inFile()).toBe(true);
+      expect(log.eraseFreeSpace().busy).toBe(true);
+      expect(inFile()).toBe(true);
+      reader.exec("COMMIT");
+      expect(log.checkpoint("TRUNCATE").busy).toBe(false);
+      expect(left()).toEqual([]);
+    } finally {
+      reader.close();
+      log.close();
+    }
+  });
+
   it("leaves no body of a redacted or a pruned event in a file with many pages", () => {
     const log = openEventLog(path, parse, { synchronous: "OFF" });
     try {

@@ -33,6 +33,8 @@ const PAGE = 4096;
 const now = new Date("2026-11-16T12:00:00Z");
 const QUARANTINE = "log.db.broken-20261116T120000Z";
 const options: CheckedEventLogOptions<Padded> = { quarantine: { now } };
+// @ts-expect-error The telemetry of a recovery is a field of the options. A field of `quarantine` has no reader.
+void ({ quarantine: { telemetry: undefined } } satisfies CheckedEventLogOptions<Padded>);
 
 /** This function writes a closed log file of `COUNT` events. The close moves the WAL into the file. */
 function writeLog(path: string): void {

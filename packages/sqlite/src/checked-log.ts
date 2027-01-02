@@ -35,8 +35,8 @@ import type { Parse } from "./schema.ts";
 export interface CheckedEventLogOptions<E> extends EventLogFileOptions<E> {
   /** This value is the integrity check before the open. The default is `{ quick: true }`. */
   readonly check?: IntegrityOptions | undefined;
-  /** These values are the folder of the quarantine and the time in its name. */
-  readonly quarantine?: QuarantineOptions | undefined;
+  /** These values are the folder of the quarantine and the time in its name. The field `telemetry` below covers the move too. */
+  readonly quarantine?: Omit<QuarantineOptions, "telemetry"> | undefined;
   /** This value gives telemetry to the check before the open and to a recovery. The default is no telemetry. */
   readonly telemetry?: FileTelemetry | undefined;
 }

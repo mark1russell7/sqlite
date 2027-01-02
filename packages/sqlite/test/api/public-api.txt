@@ -389,7 +389,7 @@ export type CheckedEventLog<E extends LogRecord> = {
 ### .#CheckedEventLogOptions
 export interface CheckedEventLogOptions<E> extends EventLogFileOptions<E> {
   readonly check?: IntegrityOptions | undefined;
-  readonly quarantine?: QuarantineOptions | undefined;
+  readonly quarantine?: Omit<QuarantineOptions, "telemetry"> | undefined;
   readonly telemetry?: FileTelemetry | undefined;
 }
 

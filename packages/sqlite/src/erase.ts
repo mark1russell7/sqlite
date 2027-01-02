@@ -17,7 +17,8 @@ import { inOperationSpan } from "./trace.ts";
  * earlier of this package is such a file. Use it also after the `clear` of a snapshot that held removed data.
  *
  * The work writes the whole file, and it needs free disk space of two times the size of the file. When the result has
- * `busy`, a different connection held the WAL file, and old bytes can stay in it. Then use the function again later.
+ * `busy`, a different connection held the files, and the new pages can be only in the WAL file. Then old bytes can stay in
+ * the database file and in the WAL file. Use the function again later, and do not copy the file before that.
  * The function throws in a transaction. It does not change a copy of the file, for example a backup.
  *
  * @param db - The connection.

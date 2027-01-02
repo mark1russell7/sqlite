@@ -48,20 +48,22 @@ export const breakerOf = (lock: string): string => `${lock}.break`;
 /**
  * This function takes the lock. A waiter removes the lock of a holder that does not run. Only the waiter with the second
  * lock `breakerOf(lock)` does so, and it reads the holder again first. Without that, two waiters read the same dead holder,
- * and the second one removes the new lock of the first one.
+ * and the second one removes the new lock of the first one. The second lock comes from this function too, so it also goes
+ * from a dead holder to the next waiter.
  */
 export function takeLock(lock: string, timeoutMs = 300_000): void {
   const end = Date.now() + timeoutMs;
   const own = `${lock}.${String(process.pid)}`;
-  const breaker = breakerOf(lock);
   writeFileSync(own, String(process.pid));
   try {
     while (!link(own, lock)) {
-      if (dead(lock) && link(own, breaker)) {
+      if (dead(lock)) {
+        const breaker = breakerOf(lock);
+        takeLock(breaker, Math.max(0, end - Date.now()));
         try {
           if (dead(lock)) rmSync(lock, { force: true });
         } finally {
-          rmSync(breaker, { force: true });
+          freeLock(breaker);
         }
       }
       if (Date.now() > end) throw new Error(`The push lock ${lock} stayed taken for ${String(timeoutMs)} ms.`);

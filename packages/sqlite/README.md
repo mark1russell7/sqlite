@@ -536,9 +536,10 @@ const redaction = log.redact("e42", { reason: "request 17" });
 - The log compares the texts of the times. Give each time in the form of `toISOString()`, with the milliseconds and the `Z`. A text with no milliseconds does not sort with these texts: `12:00:00Z` comes after `12:00:00.500Z`.
 - A redacted event keeps its id, its type, its time and its position. `redactions()` gives each redacted event with the reason and the time of its redaction.
 - The log turns the pragma `secure_delete` on for its connection, and it stays on. SQLite then writes zeros over each removed row, also in the tables of the app. A delete of many rows thus writes more pages.
-- A redaction leaves no copy of the old body in the database file. A WAL file can keep a copy until a checkpoint, so do a `TRUNCATE` checkpoint after it.
+- After a redaction, the database file and its WAL file keep the old body until a checkpoint. Do `log.checkpoint("TRUNCATE")` after it, and examine the field `busy` of the result.
+- When `busy` is `true`, a different connection held the files, and the old body can stay in them. Do the checkpoint again later. After a checkpoint with `busy: false`, no copy of the body stays in the two files.
 - A file that a connection wrote with `secure_delete` off can have old bodies in its free space. Version 0.10.11 and earlier of this package wrote such files. Do `log.eraseFreeSpace()` one time after the redaction. For a log on a connection of the app, use `eraseFreeSpace(db)`.
-- `eraseFreeSpace` does a `VACUUM` and a `TRUNCATE` checkpoint. It writes the whole file, and it throws in a transaction. When its result has `busy`, old bytes can stay in the WAL file. Then use it again later.
+- `eraseFreeSpace` does a `VACUUM` and a `TRUNCATE` checkpoint. It writes the whole file, and it throws in a transaction. When the `busy` of its result is `true`, old bytes can stay in the database file and in the WAL file. Then use it again later.
 - The snapshot of a fold can hold the data of a redacted event. Do `clear` on it after each redaction. Refer to [The snapshot of a fold](#the-snapshot-of-a-fold).
 - A backup or a different copy of the file keeps the old body. The app removes such a copy.
 - Do not put the removed data in the reason: the stub keeps the reason.

@@ -79,6 +79,16 @@ describe("the push lock of the arm git", () => {
     expect(existsSync(breakerOf(lock))).toBe(false);
   });
 
+  it("goes to the next writer when the remover of the dead lock is dead too", () => {
+    const lock = join(folder, "push.lock");
+    writeFileSync(lock, String(gone()));
+    writeFileSync(breakerOf(lock), String(gone()));
+    takeLock(lock, 1000);
+    expect(readFileSync(lock, "utf8")).toBe(String(process.pid));
+    freeLock(lock);
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
   it("does not go to a writer while a different writer removes the dead lock", () => {
     const lock = join(folder, "push.lock");
     writeFileSync(lock, String(gone()));
