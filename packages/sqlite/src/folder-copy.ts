@@ -8,12 +8,13 @@
  *
  * @packageDocumentation
  */
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { openDatabase } from "./database.ts";
-import { sqliteFault } from "./faults.ts";
+import { messageOf, sqliteFault } from "./faults.ts";
 import type { DatabaseFacts, FolderTelemetry } from "./folder-facts.ts";
-import { checkIntegrity, IntegrityError, messageOf, snapshot } from "./recovery.ts";
+import { withReadDescriptor } from "./read-descriptor.ts";
+import { checkIntegrity, IntegrityError, snapshot } from "./recovery.ts";
 import { readTransaction } from "./transaction.ts";
 
 /** The first bytes of each SQLite database that has a page. */
@@ -37,20 +38,34 @@ export interface CopyDatabasesOptions extends CheckDatabasesOptions {
 /** The telemetry of a call with no telemetry: it does the work. */
 export const NO_TELEMETRY: FolderTelemetry = { folder: (_operation, work) => work(), database: (_operation, work) => work() };
 
-/** This function tells if a file starts with the first bytes of a SQLite database. */
+/** This function tells if a file starts with the first bytes of a SQLite database. It keeps the locks of this process. */
 export function isDatabase(path: string): boolean {
-  const file = openSync(path, "r");
-  try {
+  return withReadDescriptor(path, (file) => {
     const head = Buffer.alloc(MAGIC.length);
     return readSync(file, head, 0, head.length, 0) === head.length && head.equals(MAGIC);
-  } finally {
-    closeSync(file);
-  }
+  });
 }
+
+/** The ends of the names of the files that SQLite reads together with a database. */
+export const COMPANIONS = ["-wal", "-shm", "-journal"] as const;
+
+/**
+ * This function gives the first name in a folder that stops the copy of a database. Such a name is the name of the
+ * database or of its WAL, SHM or journal file. SQLite plays an old WAL or journal file into the new copy.
+ */
+export function nameInUse(folder: string, name: string): string | undefined {
+  return ["", ...COMPANIONS].map((end) => name + end).find((file) => existsSync(join(folder, file)));
+}
+
+/** This function gives the error for a name that is in use in the target. */
+export const inUse = (name: string, to: string): Error => new Error(`The file ${name} is already in ${to}. Give an empty folder, because the copy replaces no file.`);
 
 /**
  * This function gives the names of the SQLite databases at the top of a folder, in alphabetical sequence. It reads the
  * first bytes of each file, so the name of a file does not matter. It follows no link, and it gives no empty file.
+ *
+ * A connection of this process to one of the files keeps its locks. But a worker thread can lose its locks
+ * when it opens such a file during the call. So open no file of the folder in a worker thread in that time.
  *
  * @param folder - The path of the folder.
  */
@@ -127,6 +142,7 @@ export function checkDatabases(folder: string, options: CheckDatabasesOptions = 
  * - The function makes the target folder with owner-only rights. A folder that is there keeps its rights.
  * - Each copy has owner-only rights from its first byte. Windows does not use these rights.
  * - The function replaces no file. It throws before the first copy when the target has a file with the name of a database.
+ *   An old `-wal`, `-shm` or `-journal` file of such a name also stops it.
  * - A copy that fails stops the function. The error names the database, and its cause is the error of SQLite. The copies
  *   from before stay in the target.
  *
@@ -143,8 +159,10 @@ export function copyDatabases(from: string, to: string, options: CopyDatabasesOp
   return telemetry.folder("copy", () => {
     const names = databaseNames(from);
     mkdirSync(to, { recursive: true, mode: 0o700 });
-    const there = names.find((name) => existsSync(join(to, name)));
-    if (there !== undefined) throw new Error(`The file ${there} is already in ${to}. Give an empty folder, because the copy replaces no file.`);
+    for (const name of names) {
+      const there = nameInUse(to, name);
+      if (there !== undefined) throw inUse(there, to);
+    }
     return names.map((name) =>
       telemetry.database("copy", () => {
         try {

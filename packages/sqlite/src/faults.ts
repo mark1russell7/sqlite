@@ -57,6 +57,11 @@ export interface SqliteFault {
   readonly error: Error;
 }
 
+/** This function gives the message of an error. */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** The kind of each primary result code of SQLite. */
 const KINDS: Readonly<Record<number, SqliteFaultKind>> = {
   1: "sql",

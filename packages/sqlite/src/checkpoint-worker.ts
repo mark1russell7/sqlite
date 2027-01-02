@@ -154,11 +154,13 @@ export function checkpointFiles(data: CheckpointData, ports: Pick<CheckpointPort
     }
     for (const name of names) if (name.endsWith(".sqlite")) paths.push(`${folder}/${name}`);
   }
-  return paths.filter((path) => ports.exists(`${path}-wal`)).map((path) => ({ path, file: nameOf(path) }));
+  // SQLite makes an empty database for a path with no file, and then it removes the WAL file with its commits.
+  return paths.filter((path) => ports.exists(path) && ports.exists(`${path}-wal`)).map((path) => ({ path, file: nameOf(path) }));
 }
 
 /**
- * This function does one round of checkpoints. It skips a file with no WAL file, thus it makes no file that a store removed.
+ * This function does one round of checkpoints. It skips a file with no WAL file, and a WAL file with no
+ * database file. Thus it makes no file that a store removed, and it keeps the commits of a WAL file for a recovery.
  * Each note comes at a change only: a file that becomes behind, a file that catches up, a new fault and a slow checkpoint.
  * The function gives the outcome of each checkpoint of the round.
  *
@@ -343,6 +345,7 @@ export function checkpointWorker(data: CheckpointData, ports: CheckpointWorkerPo
 export function checkpointSource(): string {
   return [
     'import { closeSync, existsSync, openSync, readdirSync, readSync } from "node:fs";',
+    'import { pathToFileURL } from "node:url";',
     'import { parentPort, workerData } from "node:worker_threads";',
     "const emitWarning = process.emitWarning;",
     "process.emitWarning = function (warning, ...rest) {",
@@ -354,6 +357,15 @@ export function checkpointSource(): string {
     "};",
     'const sqlite = process.getBuiltinModule("node:sqlite");',
     'const Open = typeof sqlite.Database === "function" ? sqlite.Database : sqlite.DatabaseSync;',
+    // The mode rw opens a file and never makes one. An older Node.js takes a URI as the name of a file, thus it gets the path.
+    'const [major, minor] = process.versions.node.split(".").map(Number);',
+    "const takesUri = major > 23 || (major === 23 && minor >= 10) || (major === 22 && minor >= 15);",
+    "const OpenThere = function (path) {",
+    "  if (!takesUri) return new Open(path);",
+    "  const url = pathToFileURL(path);",
+    // SQLite refuses a host in a URI. The path of a network share has its host after four slashes.
+    '  return new Open(`file://${url.host === "" ? "" : `//${url.host}`}${url.pathname}?mode=rw`);',
+    "};",
     // The first salt of the header of a WAL file: 4 bytes at the offset 16, big-endian.
     "const walSalt = (path) => {",
     "  let fd;",
@@ -369,7 +381,7 @@ export function checkpointSource(): string {
     "};",
     ...[checkpointFiles, checkpointRound, passiveCheckpoint, passiveLogStart, logStartRound, checkpointWorker].map((part) => part.toString()),
     `${checkpointWorker.name}(workerData, {`,
-    `  checkpoint: (path) => ${passiveCheckpoint.name}(Open, path),`,
+    `  checkpoint: (path) => ${passiveCheckpoint.name}(OpenThere, path),`,
     "  exists: (path) => existsSync(path),",
     "  list: (folder) => readdirSync(folder),",
     "  now: () => performance.now(),",
@@ -378,7 +390,7 @@ export function checkpointSource(): string {
     '  ready: () => parentPort.postMessage({ kind: "ready" }),',
     '  listen: (receive) => parentPort.on("message", receive),',
     "  reply: (reply) => parentPort.postMessage(reply),",
-    `  startLog: (path) => ${passiveLogStart.name}(Open, path, walSalt),`,
+    `  startLog: (path) => ${passiveLogStart.name}(OpenThere, path, walSalt),`,
     "});",
     "",
   ].join("\n");
@@ -471,8 +483,8 @@ function positive(name: string, value: number): number {
 }
 
 /**
- * This function starts a worker thread that does a passive checkpoint of each WAL file at each round. The worker does not
- * keep the process alive, and it gets no environment and no flag of the process. Its output goes nowhere.
+ * This function starts a worker thread that does a passive checkpoint of each WAL file at each round. The worker keeps the
+ * process alive only until `ready` and while a request or a stop waits. It gets no environment and no flag of the process. Its output goes nowhere.
  *
  * Turn the automatic checkpoint of each connection to the files off after `ready`, with `setAutocheckpoint(db, 0)`. When
  * `onEnd` comes, turn it on again with `DEFAULT_AUTOCHECKPOINT_PAGES`. Otherwise the WAL files grow with no limit.
@@ -495,7 +507,6 @@ export function startCheckpointWorker(options: CheckpointWorkerOptions): Checkpo
     stderr: true,
     ...(options.resourceLimits === undefined ? {} : { resourceLimits: options.resourceLimits }),
   });
-  worker.unref();
   let stopping: Promise<void> | undefined;
   // The requests that wait for a reply, by their id. The end of the worker rejects each of them.
   const waiting = new Map<number, { readonly resolve: (reply: CheckpointReply) => void; readonly reject: (error: unknown) => void }>();
@@ -509,13 +520,24 @@ export function startCheckpointWorker(options: CheckpointWorkerOptions): Checkpo
       else if (message.kind === "paused" || message.kind === "round-end" || message.kind === "log-started") {
         waiting.get(message.id)?.resolve(message);
         waiting.delete(message.id);
+        hold();
       } else options.onNote(message);
     });
     worker.once("error", reject);
     worker.once("exit", () => reject(new Error("The worker of checkpoints ended before its start.")));
   });
+  let starting = true;
+  /** This function lets the process end, or keeps it while the start or a request waits. Each listener must be there before. */
+  const hold = (): void => {
+    if (starting || waiting.size > 0) worker.ref();
+    else worker.unref();
+  };
   // A rejected ready with no reader does not stop the process.
-  ready.catch(() => undefined);
+  const started = (): void => {
+    starting = false;
+    hold();
+  };
+  ready.then(started, started);
   // An `error` event with no listener stops the process. A worker that ends with no stop gives `onEnd` one time.
   const end = (error: unknown): void => {
     if (ended !== undefined) return;
@@ -541,6 +563,7 @@ export function startCheckpointWorker(options: CheckpointWorkerOptions): Checkpo
     if (ended !== undefined) return Promise.reject(ended);
     const id = nextId++;
     const reply = new Promise<CheckpointReply>((resolve, reject) => waiting.set(id, { resolve, reject }));
+    hold();
     send(request(id));
     // A worker that did not start gives no reply.
     ready.catch((error: unknown) => {
@@ -571,14 +594,14 @@ export function startCheckpointWorker(options: CheckpointWorkerOptions): Checkpo
       return stopping;
     },
     pause: () => {
-      const hold = (): Promise<void> => {
+      const held = (): Promise<void> => {
         // After a stop, the thread can still run for a moment. An earlier pause then gives no hold to a new caller.
         if (stopping !== undefined) return Promise.reject(ended ?? new Error("The worker of checkpoints ended: the caller stopped it."));
         pauses += 1;
         pausing ??= ask((id) => ({ kind: "pause", id })).then(() => undefined);
         return pausing;
       };
-      return observed("pause", () => hold().then(() => [])).then(() => undefined);
+      return observed("pause", () => held().then(() => [])).then(() => undefined);
     },
     resume: () => {
       if (pauses === 0) return;

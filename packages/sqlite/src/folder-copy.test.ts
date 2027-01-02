@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
 import { sqliteFault } from "./faults.ts";
 import { checkDatabases, copyDatabases, databaseFacts, databaseNames } from "./folder-copy.ts";
+import { copyFolder } from "./folder-files.ts";
 import { checkIntegrity, snapshot } from "./recovery.ts";
 
 const POSIX = process.platform !== "win32";
@@ -223,6 +224,18 @@ describe("checkDatabases", () => {
       }),
       { seed: 20261225, numRuns: 60 },
     );
+  });
+});
+
+describe("a target with an old file of a database", () => {
+  it.each(["-wal", "-shm", "-journal"])("copies nothing when the target has the %s file of a database", (end) => {
+    const from = folder();
+    store(join(from, "app.db"), 1);
+    const to = folder();
+    writeFileSync(join(to, `app.db${end}`), "old");
+    expect(() => copyDatabases(from, to)).toThrow(`The file app.db${end} is already in`);
+    expect(() => copyFolder(from, to)).toThrow(`The file app.db${end} is already in`);
+    expect(readdirSync(to)).toEqual([`app.db${end}`]);
   });
 });
 

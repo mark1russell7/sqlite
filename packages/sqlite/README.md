@@ -290,15 +290,24 @@ syncedTransaction(db, () => {
 
 ## The checkpoint
 
-`checkpoint` copies the pages of the WAL file into the database file, and gives the counts of `PRAGMA wal_checkpoint`. Before a copy of the database file, use `TRUNCATE`:
+`checkpoint` copies the pages of the WAL file into the database file, and gives the counts of `PRAGMA wal_checkpoint`:
 
 ```ts
 import { checkpoint } from "@mark1russell7/sqlite";
 
-const { busy } = checkpoint(db, "TRUNCATE");
-if (busy) throw new Error("A different connection has the file. The copy can lack the last commits.");
-copyFileSync("app.db", "backup/app.db");
+const { busy, log, checkpointed } = checkpoint(db, "TRUNCATE");
+if (busy) console.log(`A different connection stopped the checkpoint at the page ${checkpointed} of ${log}.`);
 ```
+
+To copy an open database, use `snapshot`. A plain copy of the file can have the pages of two commits, because a different connection can write a page during the copy. `busy: false` does not prevent this: it tells only about the time of the checkpoint.
+
+```ts
+import { snapshot } from "@mark1russell7/sqlite";
+
+snapshot(db, "backup/app.db");
+```
+
+Copy the file with `copyFileSync` only when no connection has it open. The close of the last connection moves the WAL file into the database file.
 
 - The modes are `PASSIVE` (the default), `FULL`, `RESTART`, `TRUNCATE` and `NOOP`. `TRUNCATE` also makes the WAL file empty.
 - `busy` is true when a different connection stopped the checkpoint before its end.
@@ -642,18 +651,21 @@ const open = (path: string) => {
 const { value, quarantined } = openOrQuarantine("data/app.db", open);
 if (quarantined?.database !== undefined) {
   const salvaged = salvageEventLog(quarantined.database, value.log, { parse });
-  report(salvaged.added, salvaged.lost, salvaged.problems);
+  report(salvaged.added, salvaged.lost, salvaged.lostUncertain === true, salvaged.problems);
 }
 ```
 
 - Close each connection to a file before its quarantine. The WAL file moves before the main file, so a new file does not get the old WAL.
 - `openOrQuarantine` starts the quarantine only for the kinds `corrupt` and `not-a-database`. An `IntegrityError` has the kind `corrupt`.
 - `open` must close its connection when it throws. Each other error goes to the caller.
-- `salvageEventLog` opens the broken file read-only. After a broken page, it reads each later position alone, and counts the lost positions.
+- `salvageEventLog` opens the broken file read-only. After a broken page, it seeks the next position that it can read. A hole of a prune costs no time.
+- It compares the events with an index of the log, because SQLite does not report each fault in a read. `lost` is the count of the positions that only the index has.
+- `lostUncertain` is `true` when that count is not certain, for example when no index is readable. So do not use `lost === 0` alone as the sign of a whole log.
 - The new log gets the stub of each redacted event, the prune records and the low-water times. Thus a late copy of a removed event gives `pruned`, and a late copy of a redacted event gives `redacted`.
 - The new log gives new positions to the events. A prune record keeps the positions of the broken log.
 - When the low-water times are not readable, the complete prunes of the records give theirs. `problems` tells it.
 - `snapshot` does not stop the writers. Use it for a backup or for a copy to a different computer.
+- `snapshot` throws when its path has an old WAL file or journal with content. SQLite plays such a file into the new copy, and the copy then has the old data.
 
 ### The checked open of a log
 
@@ -663,7 +675,7 @@ if (quarantined?.database !== undefined) {
 import { openCheckedEventLog } from "@mark1russell7/sqlite";
 
 const opened = openCheckedEventLog("data/events.db", parse, { busyTimeoutMs: 5000 });
-if (opened.kind === "recovered" && opened.salvage.lost > 0) report(opened.cause, opened.quarantined.folder, opened.salvage);
+if (opened.kind === "recovered" && (opened.salvage.lost > 0 || opened.salvage.lostUncertain)) report(opened.cause, opened.quarantined.folder, opened.salvage);
 const { log } = opened;
 ```
 
@@ -671,7 +683,7 @@ const { log } = opened;
 | --- | --- | --- |
 | `created` | No file. The log is a new file. | None |
 | `opened` | A file that passed its check. | `integrity` |
-| `recovered` | A broken file. It is in quarantine, and the new file has each event that the salvage kept. | `cause`, `quarantined`, `salvage: { kept, lost, problems }` |
+| `recovered` | A broken file. It is in quarantine, and the new file has each event that the salvage kept. | `cause`, `quarantined`, `salvage: { kept, lost, problems }`, with `lostUncertain: true` when the count `lost` is not certain |
 | `orphan-journal` | A WAL, SHM or journal file with no database file. It is in quarantine, and the log is a new file. | `quarantined` |
 | `unchecked` | With `check: false`, a file that opened with no fault. The function did no integrity check. | None |
 

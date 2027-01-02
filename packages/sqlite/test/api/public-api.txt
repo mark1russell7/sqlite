@@ -896,6 +896,7 @@ export declare const SQLITE_FAULT_ACTIONS: Readonly<Record<SqliteFaultKind, Sqli
 export interface SalvageCounts {
   readonly kept: number;
   readonly lost: number;
+  readonly lostUncertain?: boolean | undefined;
   readonly problems: readonly string[];
 }
 
@@ -913,6 +914,7 @@ export interface Salvaged {
   readonly conflict: number;
   readonly refused: number;
   readonly lost: number;
+  readonly lostUncertain?: boolean | undefined;
   readonly redacted: number;
   readonly prunes: number;
   readonly lowWaters: number;

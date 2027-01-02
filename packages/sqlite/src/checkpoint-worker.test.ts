@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -50,7 +50,8 @@ function ports(results: Map<string, Checkpointed | Error>, wal: Set<string>, ms 
       if (result instanceof Error) throw result;
       return result;
     },
-    exists: (path) => wal.has(path),
+    // Each database file is there
+    exists: (path) => !path.endsWith("-wal") || wal.has(path),
     list: () => ["a.sqlite", "a.sqlite-wal", "b.sqlite", "notes.txt"],
     now: () => now,
     note: (note) => notes.push(note),
@@ -238,6 +239,61 @@ describe("the worker of checkpoints", () => {
     expect(exit.stdout).toBe("each worker ended\n");
   }, 70_000);
 
+  it("lets the process end with no stop, and keeps it until the reply of a request", async () => {
+    const script = [
+      `import { startCheckpointWorker } from ${JSON.stringify(new URL("./checkpoint-worker.ts", import.meta.url).href)};`,
+      "const worker = startCheckpointWorker({ files: [], onNote: () => undefined });",
+      // The wait has no timer and no other work, thus only the worker can keep the process
+      "await worker.ready;",
+      'console.log("ready");',
+      "await worker.round();",
+      'console.log("round");',
+      "await new Promise((resolve) => setTimeout(resolve, 20));",
+      "await worker.pause();",
+      'console.log("paused");',
+    ].join("\n");
+    const exit = await startProcess([process.execPath, "--no-warnings", "--experimental-strip-types", "--input-type=module", "--eval", script], { timeoutMs: 15_000, maxBuffer: 2 ** 20 });
+    expect(exit.stderr).toBe("");
+    expect(exit.stdout).toBe("ready\nround\npaused\n");
+    expect(exit).toMatchObject({ code: 0 });
+  }, 20_000);
+
+  it("keeps a WAL file with no database file, and makes no database", async () => {
+    const from = join(folder(), "app.sqlite");
+    const db = openDatabase(from, { autocheckpointPages: 0 });
+    db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t DEFAULT VALUES");
+    const lost = folder();
+    copyFileSync(`${from}-wal`, join(lost, "app.sqlite-wal"));
+    db.close();
+    const size = statSync(join(lost, "app.sqlite-wal")).size;
+    const worker = startCheckpointWorker({ files: [join(lost, "app.sqlite")], onNote: () => undefined });
+    try {
+      expect(await worker.round()).toEqual([]);
+      expect(await worker.startLog()).toEqual([]);
+    } finally {
+      await worker.stop();
+    }
+    expect(readdirSync(lost)).toEqual(["app.sqlite-wal"]);
+    expect(statSync(join(lost, "app.sqlite-wal")).size).toBe(size);
+    expect(size).toBeGreaterThan(0);
+  });
+
+  it("opens a file with the characters of a URI in its path", async () => {
+    const path = join(folder(), "a b#c%20d.sqlite");
+    const db = openDatabase(path, { autocheckpointPages: 0 });
+    db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY)");
+    const worker = startCheckpointWorker({ files: [path], onNote: () => undefined });
+    try {
+      const [outcome] = await worker.round();
+      expect(outcome).toMatchObject({ kind: "copied", busy: false });
+      expect((outcome as { log: number }).log).toBeGreaterThan(0);
+    } finally {
+      await worker.stop();
+      db.close();
+    }
+    expect(existsSync(path)).toBe(true);
+  });
+
   it("refuses a pause after the stop or the end of the worker, also when an earlier pause is open", async () => {
     const stopped = startCheckpointWorker({ files: [], onNote: () => undefined });
     await stopped.pause();
@@ -254,9 +310,9 @@ describe("the worker of checkpoints", () => {
       end = resolve;
     });
     const crashed = startCheckpointWorker({ files: [], onNote: () => undefined, onEnd: () => end() });
+    await crashed.pause();
     const thread = unref.mock.contexts[0] as Worker;
     unref.mockRestore();
-    await crashed.pause();
     await thread.terminate();
     await ended;
     await expect(crashed.pause()).rejects.toThrow("ended");

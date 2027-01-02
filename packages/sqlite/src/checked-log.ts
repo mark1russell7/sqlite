@@ -11,12 +11,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "./database.ts";
 import type { LogRecord } from "./event-log.ts";
 import { logFileOn, openEventLog, type EventLogFile, type EventLogFileOptions } from "./event-log-file.ts";
-import { sqliteFault, type SqliteFault, type SqliteFaultAction, type SqliteFaultKind } from "./faults.ts";
+import { messageOf, sqliteFault, type SqliteFault, type SqliteFaultAction, type SqliteFaultKind } from "./faults.ts";
 import {
   checkIntegrity,
   COMPANIONS,
   IntegrityError,
-  messageOf,
   quarantineFolder,
   salvageEventLog,
   syncFile,
@@ -48,12 +47,14 @@ export interface UncheckedEventLogOptions<E> extends Omit<CheckedEventLogOptions
 /** The cause of a recovery: a check that found problems, or a fault of a broken file in the open or in the migrate. */
 export type RecoveryCause = { readonly kind: "integrity"; readonly integrity: Integrity } | { readonly kind: "fault"; readonly fault: SqliteFault };
 
-/** The counts of a salvage. A caller can send an alert when `lost` is more than 0. */
+/** The counts of a salvage. A caller can send an alert when `lost` is more than 0 or `lostUncertain` is `true`. */
 export interface SalvageCounts {
   /** This value is the count of events that the new log got from the broken file. */
   readonly kept: number;
   /** This value is the count of positions of the broken log that the salvage could not read or parse. */
   readonly lost: number;
+  /** This value is `true` when the count `lost` is not certain. See `lostUncertain` of `Salvaged`. */
+  readonly lostUncertain?: boolean | undefined;
   /** This value has the text of each problem of the salvage. A file that is not readable gives a problem and no count. */
   readonly problems: readonly string[];
 }
@@ -213,7 +214,7 @@ function openWith<E extends LogRecord>(
   let counts: SalvageCounts;
   try {
     const salvaged = salvageEventLog(path, target, { parse });
-    counts = { kept: salvaged.added + salvaged.duplicate, lost: salvaged.lost + salvaged.conflict, problems: salvaged.problems };
+    counts = { kept: salvaged.added + salvaged.duplicate, lost: salvaged.lost + salvaged.conflict, ...(salvaged.lostUncertain === true ? { lostUncertain: true } : {}), problems: salvaged.problems };
     seam("salvaged");
   } finally {
     target.close();

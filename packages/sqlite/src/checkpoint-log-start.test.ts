@@ -113,7 +113,7 @@ describe("the log start of each file of a round", () => {
       { ...DATA, everyMs: 1_000_000 },
       {
         checkpoint: () => ({ busy: false, log: 0, checkpointed: 0 }),
-        exists: (path) => path === "/data/main.sqlite-wal",
+        exists: (path) => path === "/data/main.sqlite" || path === "/data/main.sqlite-wal",
         list: () => [],
         now: () => 0,
         note: () => undefined,
@@ -132,7 +132,7 @@ describe("the log start of each file of a round", () => {
       { kind: "log-started", id: 2, outcomes: [{ kind: "pending", log: 9, checkpointed: 4, path: "/data/main.sqlite", file: "main.sqlite", ms: 0 }] },
     ]);
     const source = checkpointSource();
-    expect(source).toContain(`${passiveLogStart.name}(Open, path, walSalt)`);
+    expect(source).toContain(`${passiveLogStart.name}(OpenThere, path, walSalt)`);
     expect(source).toContain(`${logStartRound.name}(data, ports)`);
   });
 });
