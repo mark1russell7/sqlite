@@ -116,12 +116,12 @@ const always = (): boolean => true;
  */
 function inOperation<T>(tracer: Tracer, log: Diagnostics, namespace: string | undefined, facts: OperationFacts, work: (span: OperationSpan) => T): T {
   const parent = context.active();
-  const name = `${facts.operation} ${facts.collection}`;
+  const name = facts.collection === "" ? facts.operation : `${facts.operation} ${facts.collection}`;
   const attributes: Record<string, string | number | boolean> = {
     "db.system.name": "sqlite",
     ...(namespace === undefined ? {} : { "db.namespace": namespace }),
     "db.operation.name": facts.operation,
-    "db.collection.name": facts.collection,
+    ...(facts.collection === "" ? {} : { "db.collection.name": facts.collection }),
   };
   const span = records(parent) ? tracer.startSpan(name, { kind: SpanKind.INTERNAL, attributes }, parent) : undefined;
   const handle: OperationSpan = {
@@ -169,6 +169,7 @@ function inOperation<T>(tracer: Tracer, log: Diagnostics, namespace: string | un
  * - Each prune and each redaction of a log gets an INTERNAL span, for example `prune events`. Its transaction is a
  *   child of that span. The restore of the prunes in a salvage gets such a span too. The attribute `db.operation.name`
  *   is `prune`, `redact` or `restore`. The facts of the result are attributes, for example `sqlite.prune.count`. No attribute holds an event body or the reason of a redaction.
+ * - `eraseFreeSpace` gives the span `erase`, with no `db.collection.name`, because it writes the whole file.
  * - Each of these operations also emits one log record through `@mark1russell7/otel-ts/log`, with the same
  *   attributes. The level is INFO for a result. For an error, the level is ERROR, with the error record. With no
  *   logger provider, the record goes nowhere.

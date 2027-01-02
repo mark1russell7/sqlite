@@ -40,9 +40,9 @@ export interface StatementSpan {
  * redaction of an event and the restore of a salvage.
  */
 export interface OperationFacts {
-  /** This text is the operation, for example `prune`, `redact` or `restore`. */
+  /** This text is the operation, for example `prune`, `redact`, `restore` or `erase`. */
   readonly operation: string;
-  /** This text is the table of the operation, for example `events`. */
+  /** This text is the table of the operation, for example `events`. It is empty for an operation on the whole file. */
   readonly collection: string;
 }
 

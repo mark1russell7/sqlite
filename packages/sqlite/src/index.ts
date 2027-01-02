@@ -71,6 +71,7 @@ export {
   type VersionDatabase,
 } from "./checkpoint.ts";
 export { clearDatabase, type ClearOptions } from "./clear.ts";
+export { eraseFreeSpace } from "./erase.ts";
 export { type ConfinableDatabase, ConfineUnavailableError, confineToFile } from "./confine.ts";
 export { eachStatement, type SourcedStatement, type StatementSource } from "./statements.ts";
 export { sqlJsConnection, type SqlJsConnection, type SqlJsDatabase, type SqlJsStatement, type SqlJsValue } from "./sqljs.ts";

@@ -144,6 +144,7 @@ databaseFacts: .#databaseFacts
 databaseNames: .#databaseNames
 eachStatement: .#eachStatement
 ensureProjection: .#ensureProjection
+eraseFreeSpace: .#eraseFreeSpace
 eventLog: .#eventLog
 foldSnapshot: .#foldSnapshot
 hasNoopCheckpoint: .#hasNoopCheckpoint
@@ -248,6 +249,7 @@ addMissingColumns: .#addMissingColumns
 checkpoint: .#checkpoint
 clearDatabase: .#clearDatabase
 ensureProjection: .#ensureProjection
+eraseFreeSpace: .#eraseFreeSpace
 eventLog: .#eventLog
 foldSnapshot: .#foldSnapshot
 migrate: .#migrate
@@ -562,6 +564,7 @@ export interface EventLogFile<E extends LogRecord> extends EventLog<E> {
   close(): void;
   checkpoint(mode?: CheckpointMode): Checkpointed;
   setAutocheckpoint(pages: number): void;
+  eraseFreeSpace(): Checkpointed;
 }
 
 ### .#EventLogFileOptions
@@ -619,6 +622,7 @@ export interface FoldSnapshot {
 export interface FoldSnapshotFile extends FoldSnapshot {
   checkpoint(mode?: CheckpointMode): Checkpointed;
   setAutocheckpoint(pages: number): void;
+  eraseFreeSpace(): Checkpointed;
   close(): void;
 }
 
@@ -1170,6 +1174,9 @@ export declare function eachStatement<S extends SourcedStatement>(db: StatementS
 
 ### .#ensureProjection
 export declare function ensureProjection<D extends SqlConnection>(db: D, schema: Migration<D>, options: ProjectionOptions<D>): Projected;
+
+### .#eraseFreeSpace
+export declare function eraseFreeSpace(db: SqlConnection): Checkpointed;
 
 ### .#eventLog
 export declare function eventLog<E extends LogRecord>(db: SqlConnection, options: EventLogOptions<E>): EventLog<E>;

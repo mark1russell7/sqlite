@@ -470,7 +470,12 @@ const redaction = log.redact("e42", { reason: "request 17" });
 - A complete prune raises the low-water time to `through`. A prune that stopped at its limit or at the head raises it to the time of the last removed event.
 - The log compares the texts of the times. Give each time in one format, for example ISO 8601 in UTC.
 - A redacted event keeps its id, its type, its time and its position. `redactions()` gives each redacted event with the reason and the time of its redaction.
-- The redaction writes zeros over the old body in the file. A WAL file can keep a copy until a checkpoint, so do a `TRUNCATE` checkpoint after it.
+- The log turns the pragma `secure_delete` on for its connection, and it stays on. SQLite then writes zeros over each removed row, also in the tables of the app. A delete of many rows thus writes more pages.
+- A redaction leaves no copy of the old body in the database file. A WAL file can keep a copy until a checkpoint, so do a `TRUNCATE` checkpoint after it.
+- A file that a connection wrote with `secure_delete` off can have old bodies in its free space. Version 0.10.11 and earlier of this package wrote such files. Do `log.eraseFreeSpace()` one time after the redaction. For a log on a connection of the app, use `eraseFreeSpace(db)`.
+- `eraseFreeSpace` does a `VACUUM` and a `TRUNCATE` checkpoint. It writes the whole file, and it throws in a transaction. When its result has `busy`, old bytes can stay in the WAL file. Then use it again later.
+- The snapshot of a fold can hold the data of a redacted event. Do `clear` on it after each redaction. Refer to [The snapshot of a fold](#the-snapshot-of-a-fold).
+- A backup or a different copy of the file keeps the old body. The app removes such a copy.
 - Do not put the removed data in the reason: the stub keeps the reason.
 - A fold of the log does not see a removed or a redacted event. Thus write a snapshot first, and prune only events before its mark.
 - The log keeps the records in the tables `<table>_prunes` and `<table>_low_water` of its file.
@@ -513,7 +518,8 @@ await snapshot.writeInChunks(key, { seq: last.seq, id: last.event.id }, rowsOf(s
 - The table of the snapshot has only the rows of the snapshot. Thus 0.4 reads a snapshot of `writeInChunks`, and `writeInChunks` reads a snapshot of 0.4.
 - `read` gives `undefined` for a different `version` or `key`. Change the version at each change of the fold or of its rows.
 - `read` also gives `undefined` when the log has no event with the id of the mark at its position. A different log, or a log that lost events, then gets a full fold.
-- A snapshot is correct only for an append-only log. After a salvage, a redaction or a prune of events after the mark, use a new key or `clear`.
+- A snapshot is correct only for an append-only log. After a salvage, or a prune of events after the mark, use a new key or `clear`.
+- After each redaction, use `clear`, also for an event before the mark. The state can hold the data of each event up to the mark, and `read` does not see the redaction. Then do `snapshot.eraseFreeSpace()`, because the file can have old rows in its free space.
 - The rows are valid only in the work of `read`, in one read transaction. When the count of the rows is not the count of the write, the read throws.
 - A snapshot is a projection, in the part `fold-snapshot` of its file. A file of a different version of its tables opens with no snapshot.
 - `openFoldSnapshot` gives a snapshot in its own file. A broken snapshot file then does not change the log. `foldSnapshot` gives a snapshot on a connection, also in the portable entry.
@@ -571,7 +577,8 @@ transaction(db, () => db.prepare("INSERT INTO events (body) VALUES (?)").run(bod
 - `traceConnection` gives a trace to a connection that you opened in a different way, for example an adapter of the entry `/portable`.
 - Each prune and each redaction of a log gets an INTERNAL span, for example `prune events`. Its transaction is a child of that span.
 - A salvage gives one span `restore events` for the prune records and the low-water times that the new log gets.
-- The attribute `db.operation.name` is `prune`, `redact` or `restore`. The facts of the result are attributes, for example `sqlite.prune.count` and `sqlite.log.head`.
+- `eraseFreeSpace` gives one span `erase`, with no table.
+- The attribute `db.operation.name` is `prune`, `redact`, `restore` or `erase`. The facts of the result are attributes, for example `sqlite.prune.count` and `sqlite.log.head`.
 - Each prune and each redaction also emits a log record through `@mark1russell7/otel-ts/log`. The log record is in the context of the span, so it has the trace id.
 - No span and no log record holds an event body or the reason of a redaction.
 - The option `loggerProvider` sets the provider of the log records. The default is the global provider of the API.

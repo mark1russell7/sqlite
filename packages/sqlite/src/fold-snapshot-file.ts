@@ -5,6 +5,7 @@
  */
 import { checkpoint, checkPages, setAutocheckpoint, type CheckpointMode, type Checkpointed } from "./checkpoint.ts";
 import { openDatabase, type OpenOptions } from "./database.ts";
+import { eraseFreeSpace } from "./erase.ts";
 import { foldSnapshot, type FoldSnapshot } from "./fold-snapshot.ts";
 
 /** A snapshot that owns its connection: `openFoldSnapshot` gives it. */
@@ -16,6 +17,11 @@ export interface FoldSnapshotFile extends FoldSnapshot {
    * apply. With the value 0, a write in chunks does no checkpoint after each transaction, unless its option `checkpoint` is true.
    */
   setAutocheckpoint(pages: number): void;
+  /**
+   * This function removes each old byte from the free space of the snapshot file. Do it after the `clear` of a snapshot
+   * that held removed data. The rules of `eraseFreeSpace` apply.
+   */
+  eraseFreeSpace(): Checkpointed;
   /** This function closes the connection of the snapshot. */
   close(): void;
 }
@@ -50,6 +56,9 @@ export function openFoldSnapshot(path: string, options: OpenOptions = {}): FoldS
       setAutocheckpoint(value: number) {
         setAutocheckpoint(db, value);
         pages = checkPages(value);
+      },
+      eraseFreeSpace() {
+        return eraseFreeSpace(db);
       },
       close() {
         db.close();

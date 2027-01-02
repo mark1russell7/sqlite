@@ -184,8 +184,16 @@ export interface EventLog<E extends LogRecord> {
    * its id, its type, its time and its position. A read does not give it, and an append of its id gives `redacted`.
    *
    * The function gives the redaction, or `undefined` when the log does not have the id. A second redaction of an event
-   * changes nothing and gives the first redaction. The write uses the pragma `secure_delete`, so the file keeps no copy
-   * of the old body. A WAL file can keep a copy until a checkpoint: do a checkpoint with the mode `TRUNCATE` after it.
+   * changes nothing and gives the first redaction.
+   *
+   * The log turns the pragma `secure_delete` on for its connection. Thus its writes leave no old body in the free space of
+   * the file. Two places can keep a copy of the body:
+   *
+   * - A WAL file keeps it until a checkpoint. Do a checkpoint with the mode `TRUNCATE` after the redaction.
+   * - A file that a connection wrote with `secure_delete` off can have it in its free space. Version 0.10.11 and earlier
+   *   of this package wrote such files. Do `eraseFreeSpace` one time after the redaction.
+   *
+   * The snapshot of a fold and each copy of the file also keep the data. Do `clear` on the snapshot.
    */
   redact(id: string, options: RedactOptions): Redaction | undefined;
   /** This function gives each redacted event, in the order of the log. */
@@ -414,6 +422,9 @@ interface PruneGroup {
  *
  * The log also keeps the tables `<table>_prunes` and `<table>_low_water`. Do not give a table of the app such a name.
  *
+ * The log turns the pragma `secure_delete` on for the main database of the connection, and it stays on. SQLite then writes
+ * zeros over each removed row, also in the tables of the app. A delete of many rows thus writes more pages.
+ *
  * @param db - The connection. Set its pragmas with `openDatabase`.
  * @param options - The parse of the events, the table, the equality of events and the behavior in a transaction of the caller.
  */
@@ -426,6 +437,9 @@ export function eventLog<E extends LogRecord>(db: SqlConnection, options: EventL
 
 /** This function makes the log object on a table with a current schema. `openEventLog` uses it too. */
 export function attach<E extends LogRecord>(db: SqlConnection, table: string, parse: (value: unknown) => E, equal: Equal<E> | undefined, nested: Nested): EventLog<E> & RestorableLog {
+  // SQLite moves rows between pages when a page is full, and a move with secure_delete off leaves the old bytes in free
+  // space. A redaction cannot find such a copy. Thus the setting is on for each write of the log, not only for a redaction.
+  db.exec("PRAGMA main.secure_delete = ON");
   const insert = db.prepare(`INSERT INTO ${table} (id, at, type, body) VALUES (?, ?, ?, ?)`);
   const byId = db.prepare(`SELECT seq, id, at, type, body, redacted FROM ${table} WHERE id = ?`);
   const readPage = db.prepare(`SELECT seq, body FROM ${table} WHERE seq > ? AND (? IS NULL OR type IN (SELECT value FROM json_each(?))) AND redacted IS NULL ORDER BY seq LIMIT ?`);
@@ -515,7 +529,7 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     if (row.redacted !== null) return redactionOf(row, row.redacted);
     const stub: Stub = { reason, at };
     const body = JSON.stringify(stub);
-    // With secure_delete, SQLite writes zeros over the space of the old body. Thus the file keeps no copy of it.
+    // With secure_delete, SQLite writes zeros over the space of the old body. The app can have turned the setting off.
     const setting = db.prepare("PRAGMA secure_delete").get() as { secure_delete?: number | bigint } | undefined;
     const before = Number(setting?.secure_delete ?? 0);
     db.exec("PRAGMA secure_delete = 1");

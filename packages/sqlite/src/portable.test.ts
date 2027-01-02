@@ -81,7 +81,7 @@ const parse = (value: unknown): Note => value as Note;
 describe("the portable entry", () => {
   it("imports no module out of the package at run time, other than the code that the build copies", () => {
     expect(closure("portable.ts")).toEqual({
-      modules: ["checkpoint.ts", "clear.ts", "event-log.ts", "fold-snapshot.ts", "migrate.ts", "portable.ts", "probe.ts", "projection.ts", "schema.ts", "sqljs.ts", "trace.ts", "transaction.ts", "wasm.ts"],
+      modules: ["checkpoint.ts", "clear.ts", "erase.ts", "event-log.ts", "fold-snapshot.ts", "migrate.ts", "portable.ts", "probe.ts", "projection.ts", "schema.ts", "sqljs.ts", "trace.ts", "transaction.ts", "wasm.ts"],
       external: INLINED,
     });
   });
@@ -100,6 +100,7 @@ describe("the portable entry", () => {
         "checkpoint.ts",
         "clear.ts",
         "connection.ts",
+        "erase.ts",
         "event-log.ts",
         "fold-snapshot.ts",
         "migrate.ts",
@@ -152,6 +153,7 @@ describe("the portable entry", () => {
       "checkpoint",
       "clearDatabase",
       "ensureProjection",
+      "eraseFreeSpace",
       "eventLog",
       "foldSnapshot",
       "migrate",

@@ -147,6 +147,10 @@ const pauseOneTimer = (): Promise<void> => new Promise((resolve) => setTimeout(r
  * A snapshot is correct only for an append-only log. A rewrite of the log, for example the salvage of a broken file, needs
  * a new key or a `clear`.
  *
+ * The state of a snapshot can hold the data of each event up to its mark. Thus do a `clear` after each redaction, also
+ * for an event before the mark. `read` does not see that redaction, because the event of the mark did not change. After the
+ * `clear`, `eraseFreeSpace` removes the old rows from the free space of the file.
+ *
  * @param db - The connection.
  */
 export function foldSnapshot(db: SqlConnection): FoldSnapshot {
