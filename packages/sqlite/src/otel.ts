@@ -121,9 +121,9 @@ const always = (): boolean => true;
 /**
  * This function does one operation, for example a prune, in an INTERNAL span when the active span records. Then it emits
  * one log record with the facts of the span: INFO for a result, ERROR with the error record for an error. The log record
- * is in the context of the span, so it has the trace id and the span id of the span.
+ * is in the context of the span, so it has the trace id and the span id of the span. The time goes to the histogram.
  */
-function inOperation<T>(tracer: Tracer, log: Diagnostics, namespace: string | undefined, facts: OperationFacts, work: (span: OperationSpan) => T): T {
+function inOperation<T>(tracer: Tracer, log: Diagnostics, duration: () => Histogram, namespace: string | undefined, facts: OperationFacts, work: (span: OperationSpan) => T): T {
   const parent = context.active();
   const name = facts.collection === "" ? facts.operation : `${facts.operation} ${facts.collection}`;
   const attributes: Record<string, string | number | boolean> = {
@@ -139,15 +139,21 @@ function inOperation<T>(tracer: Tracer, log: Diagnostics, namespace: string | un
       span?.setAttributes(more);
     },
   };
+  const from = performance.now();
+  const measure = (error?: unknown): void => {
+    duration().record((performance.now() - from) / 1000, durationAttributes({ operation: facts.operation, collection: facts.collection === "" ? undefined : facts.collection }, namespace, error));
+  };
   const run = (): T => {
     let result: T;
     try {
       result = work(handle);
     } catch (error) {
+      measure(error);
       if (span !== undefined) fail(span, error);
       log.error(`The operation ${name} failed.`, error, attributes);
       throw error;
     }
+    measure();
     log.info(name, attributes);
     return result;
   };
@@ -182,7 +188,9 @@ function inOperation<T>(tracer: Tracer, log: Diagnostics, namespace: string | un
  * - Each of these operations also emits one log record through `@mark1russell7/otel-ts/log`, with the same
  *   attributes. The level is INFO for a result. For an error, the level is ERROR, with the error record. With no
  *   logger provider, the record goes nowhere.
- *
+ * - Each of these operations adds its time in seconds to the histogram `OPERATION_DURATION`, also with no active span and
+ *   with no option. Its attributes are `db.system.name`, `db.namespace`, `db.operation.name`, `db.collection.name` and,
+ *   for an error, `error.type`.
  * - With the option `durations`, each statement and each transaction adds its time in seconds to the histogram
  *   `STATEMENT_DURATION`, also with no active span. Its attributes are `db.system.name`, `db.namespace`,
  *   `db.operation.name`, `db.collection.name` and, for an error, `error.type`. The time of `iterate` goes to its last row.
@@ -198,9 +206,10 @@ export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
   }
   const log = diagnostics(SQLITE_TRACER, options.loggerProvider === undefined ? {} : { provider: options.loggerProvider });
   const duration = options.durations === true ? histogram(options, STATEMENT_DURATION, "The time of one statement or one transaction of SQLite.") : undefined;
+  const operationDuration = histogram(options, OPERATION_DURATION, "The time of one prune, redaction, restore or erase.");
   return {
     operation<T>(facts: OperationFacts, work: (span: OperationSpan) => T): T {
-      return inOperation(tracer, log, namespace, facts, work);
+      return inOperation(tracer, log, operationDuration, namespace, facts, work);
     },
     live: duration === undefined && tracer instanceof ProxyTracer ? sdkRegistered : always,
     statement(facts: () => StatementFacts): StatementSpan | undefined {
@@ -278,6 +287,9 @@ function durationAttributes(facts: Pick<StatementFacts, "operation" | "collectio
   if (error !== undefined) attributes["error.type"] = errorType(error);
   return attributes;
 }
+
+/** The name of the histogram of the time of each prune, redaction, restore and erase, in seconds. */
+export const OPERATION_DURATION = "sqlite.operation.duration";
 
 /** The name of the histogram of the time of each statement and each transaction, in seconds. The database conventions give the name. */
 export const STATEMENT_DURATION = "db.client.operation.duration";

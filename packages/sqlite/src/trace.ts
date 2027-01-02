@@ -327,9 +327,17 @@ function tokens(sql: string): Token[] {
   return out;
 }
 
-/** This function gives the text of a name token as the SQL text has it. */
+/** A name in quotes that needs no quotes: letters, digits and underscores. */
+const PLAIN_QUOTED = /^(?:"([A-Za-z_][A-Za-z0-9_]*)"|`([A-Za-z_][A-Za-z0-9_]*)`|\[([A-Za-z_][A-Za-z0-9_]*)\])$/;
+
+/**
+ * This function gives the text of a name token as the SQL text has it. A plain name loses its quotes, so `"events"` and
+ * `events` give one name for a span and a metric.
+ */
 function nameText(token: Token): string {
-  return token.raw ?? token.text;
+  if (token.raw !== undefined) return token.raw;
+  const plain = PLAIN_QUOTED.exec(token.text);
+  return plain === null ? token.text : (plain[1] ?? plain[2] ?? plain[3] ?? token.text);
 }
 
 /** This function gives the statements of a list of tokens. A `;` in parentheses, a `CASE` or a trigger body does not end one. */

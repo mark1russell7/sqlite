@@ -1,6 +1,8 @@
 // The erase of old rows from a database file. Each test is a probe of one class of bug: a body that stays in the free space
 // after a page split or a prune, a file of an older version that keeps old bodies, or a snapshot that keeps removed data.
 import { captureTelemetry } from "@mark1russell7/rigor-testkit/otel";
+import { context, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +13,7 @@ import { eraseFreeSpace } from "./erase.ts";
 import { eventLog, type LogRecord } from "./event-log.ts";
 import { openEventLog } from "./event-log-file.ts";
 import { openFoldSnapshot } from "./fold-snapshot-file.ts";
-import { sqliteTrace } from "./otel.ts";
+import { OPERATION_DURATION, sqliteTrace } from "./otel.ts";
 import { transaction } from "./transaction.ts";
 
 interface Note extends LogRecord {
@@ -145,5 +147,34 @@ describe("eraseFreeSpace", () => {
     const [record] = (await capture.logRecords()).filter((one) => one.body === "erase");
     expect(record?.attributes).toMatchObject({ "db.operation.name": "erase", "sqlite.erase.busy": false });
     expect(record?.attributes).not.toHaveProperty("db.collection.name");
+  });
+
+  it("gives a span erase in the active span, and a duration for a result and for an error", async () => {
+    context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+    const capture = captureTelemetry();
+    const tracer = capture.tracerProvider.getTracer("test");
+    const db = openDatabase(path, { trace: sqliteTrace({ tracer, loggerProvider: capture.loggerProvider, meterProvider: capture.meterProvider }) });
+    eventLog(db, { parse });
+    const parent = tracer.startSpan("request");
+    try {
+      context.with(trace.setSpan(context.active(), parent), () => {
+        eraseFreeSpace(db);
+        // A read that is open on the connection stops the VACUUM
+        const rows = db.prepare("SELECT value FROM json_each('[1,2]')").iterate();
+        rows.next();
+        expect(() => eraseFreeSpace(db)).toThrow("VACUUM");
+        rows.return?.();
+      });
+    } finally {
+      parent.end();
+      db.close();
+      context.disable();
+    }
+    const spans = (await capture.spans()).filter(({ name }) => name === "erase");
+    expect(spans.map(({ kind, status }) => [kind, status.code])).toEqual([[SpanKind.INTERNAL, SpanStatusCode.UNSET], [SpanKind.INTERNAL, SpanStatusCode.ERROR]]);
+    expect(spans[0]?.parentSpanContext?.spanId).toBe(parent.spanContext().spanId);
+    expect(spans[0]?.attributes).toEqual({ "db.system.name": "sqlite", "db.operation.name": "erase", "sqlite.erase.busy": false });
+    const points = (await capture.metricPoints()).filter(({ name }) => name === OPERATION_DURATION);
+    expect(points.map(({ attributes, value }) => [attributes["db.operation.name"], attributes["error.type"], (value as { count: number }).count])).toEqual([["erase", undefined, 1], ["erase", expect.any(String), 1]]);
   });
 });

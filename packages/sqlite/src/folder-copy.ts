@@ -188,8 +188,12 @@ export function copyDatabases(from: string, to: string, options: CopyDatabasesOp
     }
     return names.map((name) =>
       telemetry.database("copy", () => {
-        // Nobody knows if this file is a database, so it does not stop the copies of the databases
-        if (fileKind(join(from, name)) === "no-read") return databaseFacts(from, name);
+        // Nobody knows if this file is a database, so it does not stop the copies of the databases. When SQLite can open it,
+        // it is a database, and it gets its copy.
+        if (fileKind(join(from, name)) === "no-read") {
+          const facts = databaseFacts(from, name, { busyTimeoutMs });
+          if (facts.problem !== null) return facts;
+        }
         try {
           const db = openDatabase(join(from, name), { readOnly: true, busyTimeoutMs });
           try {

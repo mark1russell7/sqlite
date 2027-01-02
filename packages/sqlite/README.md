@@ -646,6 +646,7 @@ transaction(db, () => db.prepare("INSERT INTO events (body) VALUES (?)").run(bod
 - A salvage gives one span `restore events` for the prune records and the low-water times that the new log gets.
 - `eraseFreeSpace` gives one span `erase`, with no table.
 - The attribute `db.operation.name` is `prune`, `redact`, `restore` or `erase`. The facts of the result are attributes, for example `sqlite.prune.count` and `sqlite.log.head`.
+- Each prune, redaction, restore and erase adds its time in seconds to the histogram `sqlite.operation.duration` (`OPERATION_DURATION`). This metric needs no option and no active span.
 - Each prune and each redaction also emits a log record through `@mark1russell7/otel-ts/log`. The log record is in the context of the span, so it has the trace id.
 - No span and no log record holds an event body or the reason of a redaction.
 - The option `loggerProvider` sets the provider of the log records. The default is the global provider of the API.

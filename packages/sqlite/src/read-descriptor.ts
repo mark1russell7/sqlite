@@ -7,23 +7,33 @@
  */
 import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 
+/**
+ * This function gives the descriptors that this process has open. With no list, a plain read can drop a lock with no sign of
+ * it, so the function throws. The error has no code of the file system: the folder of the list is absent, not the file.
+ */
+function openDescriptors(): number[] {
+  try {
+    return readdirSync("/dev/fd").map(Number);
+  } catch (error) {
+    throw new Error("This process cannot read the list of its open files in /dev/fd. A read with no list can drop the file locks of a connection. Mount /proc, and on Linux make the link /dev/fd to /proc/self/fd.", { cause: error });
+  }
+}
+
 /** This function gives a descriptor of this process that can read the file. Windows has no list of them, and no such lock. */
 function openDescriptor(path: string): number | undefined {
   if (process.platform === "win32") return undefined;
   const file = statSync(path, { bigint: true });
-  return readdirSync("/dev/fd")
-    .map(Number)
-    .find((fd) => {
-      try {
-        const open = fstatSync(fd, { bigint: true });
-        if (open.ino !== file.ino || open.dev !== file.dev) return false;
-        readSync(fd, Buffer.alloc(1), 0, 1, 0);
-        return true;
-      } catch {
-        // The descriptor of the list itself is closed again, or a descriptor is for writes only
-        return false;
-      }
-    });
+  return openDescriptors().find((fd) => {
+    try {
+      const open = fstatSync(fd, { bigint: true });
+      if (open.ino !== file.ino || open.dev !== file.dev) return false;
+      readSync(fd, Buffer.alloc(1), 0, 1, 0);
+      return true;
+    } catch {
+      // The descriptor of the list itself is closed again, or a descriptor is for writes only
+      return false;
+    }
+  });
 }
 
 /**

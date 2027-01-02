@@ -630,14 +630,15 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     const stub: Stub = { reason, at };
     const body = JSON.stringify(stub);
     // With secure_delete, SQLite writes zeros over the space of the old body. The app can have turned the setting off.
-    const setting = db.prepare("PRAGMA secure_delete").get() as { secure_delete?: number | bigint } | undefined;
+    const setting = db.prepare("PRAGMA main.secure_delete").get() as { secure_delete?: number | bigint } | undefined;
     const before = Number(setting?.secure_delete ?? 0);
-    db.exec("PRAGMA secure_delete = 1");
+    // A pragma with no schema changes each attached database too
+    db.exec("PRAGMA main.secure_delete = 1");
     try {
       redactRow.run(body, at, row.seq);
     } finally {
       // The values are 0 (off), 1 (on) and 2 (fast). The function sets the value of the connection again.
-      db.exec(`PRAGMA secure_delete = ${String(before === 1 || before === 2 ? before : 0)}`);
+      db.exec(`PRAGMA main.secure_delete = ${String(before === 1 || before === 2 ? before : 0)}`);
     }
     return redactionOf({ ...row, body }, at);
   }

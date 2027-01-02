@@ -284,6 +284,7 @@ FOLDER_DATABASE_DURATION: ./otel#FOLDER_DATABASE_DURATION
 FOLDER_FILE_DURATION: ./otel#FOLDER_FILE_DURATION
 FileTelemetryOptions: ./otel#FileTelemetryOptions
 FolderTelemetryOptions: ./otel#FolderTelemetryOptions
+OPERATION_DURATION: ./otel#OPERATION_DURATION
 SQLITE_TRACER: ./otel#SQLITE_TRACER
 STATEMENT_DURATION: ./otel#STATEMENT_DURATION
 SqliteTraceOptions: ./otel#SqliteTraceOptions
@@ -1333,6 +1334,9 @@ export type FileTelemetryOptions = CheckpointTelemetryOptions;
 
 ### ./otel#FolderTelemetryOptions
 export type FolderTelemetryOptions = CheckpointTelemetryOptions;
+
+### ./otel#OPERATION_DURATION
+export declare const OPERATION_DURATION = "sqlite.operation.duration";
 
 ### ./otel#SQLITE_TRACER
 export declare const SQLITE_TRACER = "@mark1russell7/sqlite";
