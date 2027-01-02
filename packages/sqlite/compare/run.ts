@@ -29,6 +29,7 @@ import { type FreshArm, freshRun } from "@mark1russell7/rigor-bench/fresh";
 import { crashTrials, type CrashServer } from "./crash.ts";
 import { type Arm, type ArmFacts, baseOf, CASES, COMPARE_FORMAT, type CompareRecord, compareReport, isArm, perRound, ratiosOf, recordsOf, roundsOf } from "./shared.ts";
 import { armOps, freePort, type MongoServer, type Place, startMongo } from "./stores.ts";
+import { withStops } from "./stops.ts";
 
 const ARM = fileURLToPath(new URL("./arm.ts", import.meta.url));
 
@@ -153,8 +154,7 @@ function freshArm({ place }: Store): FreshArm {
 
 /** This function measures all arms at one rung. */
 async function measure(events: number): Promise<CompareRecord> {
-  const stops: (() => Promise<void>)[] = [];
-  try {
+  return await withStops(async (stops) => {
     const stores: Store[] = [];
     for (const arm of arms) stores.push(await build(arm, events, stops));
     const run = await freshRun({
@@ -193,10 +193,9 @@ async function measure(events: number): Promise<CompareRecord> {
       skipped: run.skipped,
       pairs: run.pairs,
     };
-  } finally {
-    for (const stop of stops) await stop();
+  }, () => {
     for (const arm of arms) rmSync(join(baseDir, `${arm}-${String(events)}`), { recursive: true, force: true, maxRetries: 5 });
-  }
+  });
 }
 
 mkdirSync(recordsDir, { recursive: true });

@@ -4,6 +4,8 @@ Databases on one computer through `node:sqlite`. The package has the connection 
 
 The entry `@mark1russell7/sqlite/portable` operates on other drivers of SQLite too, also on SQLite in WebAssembly in a browser. The [site](https://mark1russell7.github.io/sqlite/) has a live demo of the event log.
 
+The package [`@procedures/sqlite`](https://www.npmjs.com/package/@procedures/sqlite) has procedures on this package, for example `sqlite.backup`. Use it to call the functions over HTTP, a command line or MCP.
+
 ```sh
 npm install @mark1russell7/sqlite
 ```
@@ -333,9 +335,14 @@ if (hasNoopCheckpoint(db)) {
 `startCheckpointWorker` does a passive checkpoint of each WAL file in a worker thread, at each `everyMs`. Thus no commit of the main thread copies the log. The copy and its sync still use the disk. A step of the main thread that must not share the disk with them pauses the worker:
 
 ```ts
-import { setAutocheckpoint, startCheckpointWorker } from "@mark1russell7/sqlite";
+import { DEFAULT_AUTOCHECKPOINT_PAGES, setAutocheckpoint, startCheckpointWorker } from "@mark1russell7/sqlite";
 
-const worker = startCheckpointWorker({ files: ["data/app.db"], onNote: report });
+// With no worker, the commits must copy the log again. Else the WAL file grows with no limit.
+const onEnd = (error) => {
+  setAutocheckpoint(db, DEFAULT_AUTOCHECKPOINT_PAGES);
+  if (error !== undefined) report(error);
+};
+const worker = startCheckpointWorker({ files: ["data/app.db"], onNote: report, onEnd });
 await worker.ready;
 setAutocheckpoint(db, 0);
 
@@ -346,7 +353,23 @@ try {
   worker.resume();
 }
 const [outcome] = await worker.round();
+
+// At the end of the program
+await worker.stop();
+setAutocheckpoint(db, DEFAULT_AUTOCHECKPOINT_PAGES);
 ```
+
+| Option | Default | What it sets |
+| --- | --- | --- |
+| `files` | None | The database files of the rounds. |
+| `folders` | None | Folders of databases. A round reads the names of each folder, and takes each file that has a `-wal` file next to it. The name of a database can have each end. |
+| `everyMs` | `5000` (`CHECKPOINT_EVERY_MS`) | The time between two rounds, up to 2147483647. |
+| `behindPages` | `16384` (`WAL_BEHIND_PAGES`) | The count of pages of a WAL file that gives a note. |
+| `slowMs` | `5000` (`SLOW_CHECKPOINT_MS`) | The time of one checkpoint that gives a note. |
+| `onNote` | None | The function that gets each note. |
+| `onEnd` | None | The function that gets the end of the worker: an error, or `undefined` after `stop`. |
+| `resourceLimits` | None | The memory limits of the worker thread, as `node:worker_threads` has them. |
+| `telemetry` | None | The signals of each request. Refer to the text below. |
 
 - The promise of `pause` resolves when no round runs. A round in progress ends first. Each pause needs one `resume`.
 - `round` does one round on request, also in a pause. It gives the outcome of each file with a WAL file. The outcome is `copied` with the counts of the log, or `fault` with its message and its result code.
@@ -369,6 +392,7 @@ const [start] = await worker.startLog();
 The option `telemetry` gives each `pause`, each `round` and each `startLog` a span, a duration metric and a log record. `checkpointTelemetry()` of `@mark1russell7/sqlite/otel` makes it:
 
 - The span of a request is a child of the active span at the call. The time of a pause is the wait for the end of the round in progress.
+- A copy that a different connection stopped before its end has `sqlite.checkpoint.partial` on its span. The span of the round has the count `sqlite.checkpoint.partials`.
 - Each file of a round or a log start gets a child span with the times of the worker thread. Thus the work of the thread is in the trace of the caller.
 - A fault of one file makes the request fail. The span then has the status ERROR, the log record is an error record, and `error.type` is the kind of the fault, for example `io`.
 - No span, metric or log record holds a path, the name of a file or the message of a fault.
@@ -413,7 +437,7 @@ const accept = (event: Added): string | undefined => {
 const log = openEventLog("data/events.db", (value) => value as Added);
 for (const event of log.read()) accept(event);
 log.append({ id: "e1", at: new Date().toISOString(), type: "added", name: "a" }, accept); // { kind: "added", seq: 1 }
-log.append({ id: "e1", at: "2026-11-14T00:00:00Z", type: "added", name: "b" }); // { kind: "conflict", seq: 1, stored: ... }
+log.append({ id: "e1", at: "2026-11-14T00:00:00.000Z", type: "added", name: "b" }); // { kind: "conflict", seq: 1, stored: ... }
 ```
 
 `append` gives one result, and `appendAll` gives one result for each event, in one transaction:
@@ -473,6 +497,12 @@ const reports = eventLog(db, { parse: Report, table: "reports" }); // EventLog<z
 - `openEventLog` and `salvageEventLog` take a validator too. The package does not depend on a validator.
 - `openEventLog` opens a log in its own file, with the table `events`. That log owns the `user_version` of its file.
 
+`append` and `accept` do not use `parse`. A log with a schema thus takes an event that the schema refuses, and then each read of that event throws. Parse the data from outside before its append:
+
+```ts
+reports.append(Report.parse(body));
+```
+
 ### A failed write
 
 - A failed write or `accept` rolls back and breaks the log. Each later call throws a `BrokenLogError` until `recover`.
@@ -485,9 +515,12 @@ const reports = eventLog(db, { parse: Report, table: "reports" }); // EventLog<z
 A log grows with each event. `prune` removes old events by type and time. `redact` replaces the body of one event with a stub, for example when a person asks to erase their data.
 
 ```ts
-const record = log.prune({ through: "2026-06-01T00:00:00Z", types: ["metrics"], limit: 10_000 });
+const record = log.prune({ through: "2026-06-01T00:00:00.000Z", types: ["metrics"], limit: 10_000 });
 // { n: 1, at: "...", types: ["metrics"], through: "...", count: 10000, first: 1, last: 10412, head: 20480, complete: false }
 log.lowWater("metrics"); // the time of the last removed event
+
+const range = { through: "2026-06-01T00:00:00.000Z", types: ["metrics"], limit: 1000 };
+while (log.prune(range).stop === "limit") await nextTurn();
 
 const redaction = log.redact("e42", { reason: "request 17" });
 // { seq: 42, id: "e42", type: "added", at: "...", reason: "request 17", redactedAt: "..." }
@@ -495,11 +528,12 @@ const redaction = log.redact("e42", { reason: "request 17" });
 
 - A prune removes the events with a time at or before `through`, in the order of the log, in one transaction. The option `types` limits it to some types.
 - The option `limit` sets the highest count of removed events. A prune in small steps holds the write lock for a short time.
+- To prune in small steps, repeat the prune while its `stop` is `limit`. The value `head` tells that only the event at the head is in the range. Do not wait for `complete`: a prune does not remove that event.
 - A prune does not remove the event at the head. Thus the head does not go down, and the log gives no position two times.
-- The log keeps a record of each prune, also of a prune that removed no event. `prunes()` gives the records in order.
+- The log keeps a record of each prune, also of a prune that removed no event. The repeat of such a prune adds no record. `prunes()` gives the records in order.
 - A prune raises the low-water time of its types. An append of a new event at or before that time gives `pruned`. Thus a late copy of a removed event does not come back.
 - A complete prune raises the low-water time to `through`. A prune that stopped at its limit or at the head raises it to the time of the last removed event.
-- The log compares the texts of the times. Give each time in one format, for example ISO 8601 in UTC.
+- The log compares the texts of the times. Give each time in the form of `toISOString()`, with the milliseconds and the `Z`. A text with no milliseconds does not sort with these texts: `12:00:00Z` comes after `12:00:00.500Z`.
 - A redacted event keeps its id, its type, its time and its position. `redactions()` gives each redacted event with the reason and the time of its redaction.
 - The log turns the pragma `secure_delete` on for its connection, and it stays on. SQLite then writes zeros over each removed row, also in the tables of the app. A delete of many rows thus writes more pages.
 - A redaction leaves no copy of the old body in the database file. A WAL file can keep a copy until a checkpoint, so do a `TRUNCATE` checkpoint after it.
@@ -606,6 +640,7 @@ transaction(db, () => db.prepare("INSERT INTO events (body) VALUES (?)").run(bod
 - Each transaction gets a CLIENT span, and its statements are children of that span.
 - A fault of SQLite sets the status ERROR. The attribute `error.type` is the kind of the fault, for example `busy`.
 - The span of `iterate` ends at the last row, at an error or at `return`.
+- With `durations: true`, each statement and each transaction adds its time to the histogram `db.client.operation.duration` (`STATEMENT_DURATION`), also with no active span. The attributes are the operation, the table, the namespace and `error.type`. A transaction also has `sqlite.transaction.kind`. The option `meterProvider` sets the provider. The default is off, because the metric adds a cost to each statement.
 - `traceConnection` gives a trace to a connection that you opened in a different way, for example an adapter of the entry `/portable`.
 - Each prune and each redaction of a log gets an INTERNAL span, for example `prune events`. Its transaction is a child of that span.
 - A salvage gives one span `restore events` for the prune records and the low-water times that the new log gets.
@@ -622,7 +657,7 @@ A power cut, a bad disk or a copy of an open file can break a file. These functi
 | Function | What it does |
 | --- | --- |
 | `checkIntegrity(db, { quick, limit })` | It does `PRAGMA integrity_check` or `quick_check`, and gives `{ ok, problems }`. A file that is not a database gives a problem, not an error. |
-| `checkIntegrityInBackground(path, { quick, limit, signal })` | It does the same check in a worker thread, on its own read-only connection. The event loop of the caller continues. |
+| `checkIntegrityInBackground(path, { quick, limit, signal, isolation, priority })` | It does the same check in a worker thread or in a child process, on its own read-only connection. The event loop of the caller continues. |
 | `quarantine(path)` | It moves the file and its WAL, SHM and journal files into a new folder `<name>.broken-<time>`. |
 | `openOrQuarantine(path, open)` | It opens the file. When the file is broken, it moves the file into quarantine and opens an empty file. |
 | `salvageEventLog(source, log, { parse })` | It reads the readable events of a broken log, and appends them to a new log. The new log also gets the prunes and the redactions. |
@@ -704,6 +739,22 @@ The recovery has four steps, and each step can be done again:
 - After a crash, the `cause` of a fault comes from the record. Its `error` is a new `Error` with the message of SQLite.
 - Only one process at a time can recover a file.
 
+### The telemetry of a recovery
+
+These functions have the option `telemetry`. With it, each check, quarantine, salvage, recovery and snapshot has a span, a duration metric and a log record. `fileTelemetry()` of `@mark1russell7/sqlite/otel` makes the option:
+
+```ts
+import { openCheckedEventLog } from "@mark1russell7/sqlite";
+import { fileTelemetry } from "@mark1russell7/sqlite/otel";
+
+const opened = openCheckedEventLog("data/events.db", parse, { telemetry: fileTelemetry() });
+```
+
+- The span, for example `file recovery`, is a child of the active span. The salvage of a recovery is a child of its span.
+- The histogram `sqlite.file.operation.duration` (`FILE_OPERATION_DURATION`) has the time in seconds, with `db.operation.name` and `sqlite.file.outcome`. Its count with the operation `recovery` is the count of recoveries by outcome.
+- A broken file or an error sets the status ERROR and gives an error record, with the kind of the fault as `error.type`. Make an alert on the operation `recovery`.
+- No span, metric or log record holds a path, the name of a file or the message of a problem.
+
 ### A check after the open
 
 The check reads the whole file, so its time increases with the size of the file. An app can open with no check, and do the check in a worker thread after the open:
@@ -724,6 +775,9 @@ if (!integrity.ok) report(integrity.problems);
 - The WAL file grows during the check, because a checkpoint does not go past the start of a reader.
 - An abort of the signal stops the worker, and the promise rejects with the reason of the signal.
 - SQLite does not stop in the middle of a pragma. Thus the thread ends at the end of the pragma, and an exit of the process waits for it.
+- With `isolation: "process"`, the check operates in a child process (`CHECK_ISOLATIONS` has the two values). An abort stops the child at once, and the exit of the process does not wait. The child stops itself when its parent is gone.
+- `priority` is the nice value of the child, from 0 to 19. The default is 19 (`LOWEST_PRIORITY`): each other program gets the processor first. It applies only to a child process.
+- The child does not get `NODE_OPTIONS`. Thus a preload of the app, for example an agent of a monitor, does not start in it.
 - A failed check does not move the file. To recover the file, the app does a next open with the check, for example at the next start.
 
 `listRecoveries(path)` gives each recovery from the records in the quarantine folders. A caller can report each recovery at each start:
@@ -761,6 +815,8 @@ const received = checkDatabases("received");
 - Each copy is one consistent state with the rows of the WAL file. The states of two databases can be from different times.
 - A new target folder and each copy have owner-only rights. A target folder that is there keeps its rights.
 - The copy replaces no file. When one name is in use in the target, the function throws before the first copy.
+- A file that the process cannot read gives facts with a `problem`, not a silent gap. A file that goes away during the read gives no facts.
+- `busyTimeoutMs` sets the wait for the lock of a writer. The default is 10 seconds.
 - A copy that fails stops the function. The error names the database, and its `cause` is the error of SQLite.
 - A broken database gives a `problem` in the facts of `checkDatabases`, not an error.
 - The check also finds a last page that is cut. SQLite reads the lost bytes as zeros, and `PRAGMA integrity_check` tells no problem.
@@ -807,6 +863,7 @@ migrate(db, steps);
 const log = eventLog(db, { parse });
 ```
 
+- A read does not round an integer. For an integer above 2^53 - 1, `node:sqlite` and the adapter of sql.js throw, and the adapter of SQLite in WebAssembly gives a `bigint`. Read such a column with `CAST (x AS TEXT)`.
 - An adapter gives each row as an object with one field for each column. `get` gives `undefined` when the result has no rows.
 - `run` gives a `SqlChanges`: the number of changed rows and the id of the last added row.
 - `isTransaction` is true from `BEGIN` to the end of the transaction. A driver without it can use `sqlite3_get_autocommit`, which gives 0 in a transaction.
@@ -895,3 +952,22 @@ const { openDatabase } = await import("@mark1russell7/sqlite");
 ```
 
 A static import of `node:sqlite` loads before the code of the module. Thus import the database code after the filter, with `import()`. The function gives a function that removes the filter.
+
+## The small exports
+
+These values are for tools, tests and adapters. Most apps do not need them.
+
+| Name | Entry | What it is |
+| --- | --- | --- |
+| `userVersion` | main, `/portable` | The pragma `user_version` of a connection. `schemaVersion` also reads the version of a part. |
+| `SCHEMA_VERSIONS_TABLE` | main, `/portable` | The name of the table with the version of each part. |
+| `FOLD_SNAPSHOT_PART`, `FOLD_SNAPSHOT_SCHEMA_VERSION` | main, `/portable` | The part and the schema version of the tables of a fold snapshot. |
+| `databaseNames` | main | The names of the databases in a folder, from the first bytes of each file. |
+| `databaseFacts` | main | The facts of one database of a folder, as `checkDatabases` gives them. |
+| `statementFacts` | main, `/portable` | The operation, the table and the summary of an SQL text, with no literal. A `SqlTrace` of your own uses it. |
+| `checkpointRound` | main | One round of the worker of checkpoints, as a plain function with its effects as parameters. It is for tests. |
+| `now` of `quarantine` | main | An option: the time in the name of the quarantine folder. It is for tests. |
+| `tracer` of each function of `/otel` | `/otel` | An option: the tracer of the spans. The default is the tracer `SQLITE_TRACER` of the global provider. |
+| `CHECKPOINT_REQUEST_DURATION`, `FOLDER_DATABASE_DURATION`, `FOLDER_FILE_DURATION` | `/otel` | The names of the other duration metrics. |
+| `compareRows`, `tableKey`, `specProblems` | `/tables` | The order of two rows, the text of the key of a row, and the problems of a schema itself. |
+| `SQLITE_WARNING`, `isSqliteWarning` | `/warning` | The text of the experimental warning, and the test of a warning. |

@@ -1,6 +1,7 @@
-import { accessSync, chmodSync, constants, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkpoint, hasNoopCheckpoint, NOOP_CHECKPOINT_SQLITE, type CheckpointDatabase } from "./checkpoint.ts";
 import { openDatabase } from "./database.ts";
@@ -38,6 +39,7 @@ describe("openDatabase", () => {
     expect(existsSync(join(folder, "x"))).toBe(false);
     openDatabase(path, { makeFolder: true, folderMode: 0o700 }).close();
     expect(existsSync(path)).toBe(true);
+    if (process.platform !== "win32") for (const made of [join(folder, "x"), join(folder, "x", "y")]) expect(statSync(made).mode & 0o777).toBe(0o700);
   });
 
   it("refuses a bad synchronous or busy timeout before it opens the file", () => {
@@ -58,6 +60,45 @@ describe("openDatabase", () => {
     const db = openDatabase(":memory:");
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     db.close();
+  });
+
+  it("refuses a busy timeout that SQLite cannot keep, and makeFolder with a URI", () => {
+    const path = join(folder, "a.db");
+    expect(() => openDatabase(path, { busyTimeoutMs: 2 ** 31 })).toThrow(RangeError);
+    const db = openDatabase(path, { busyTimeoutMs: 2 ** 31 - 1 });
+    expect(db.prepare("PRAGMA busy_timeout").get()).toEqual({ timeout: 2 ** 31 - 1 });
+    db.close();
+    const before = process.cwd();
+    process.chdir(folder);
+    try {
+      expect(() => openDatabase(`file:${join(folder, "u", "a.db")}`, { makeFolder: true })).toThrow(RangeError);
+      expect(readdirSync(folder)).not.toContain("file:");
+    } finally {
+      process.chdir(before);
+    }
+  });
+
+  it("throws for wal: true when SQLite keeps a different journal mode, and not for a database with no file", () => {
+    for (const memory of [":memory:", ""]) openDatabase(memory, { wal: true }).close();
+    // This VFS of SQLite has no shared memory, as some network file systems. An older Node.js reads the URI as a file name.
+    const path = join(folder, "a.db");
+    const before = process.cwd();
+    process.chdir(folder);
+    try {
+      const uri = `file:${path}?vfs=unix-dotfile`;
+      let db: DatabaseSync;
+      try {
+        db = openDatabase(uri, { wal: false });
+      } catch {
+        return;
+      }
+      db.close();
+      if (!existsSync(path)) return;
+      expect(() => openDatabase(uri)).toThrow(/cannot set WAL .* keeps the journal mode delete/);
+      openDatabase(uri, { wal: "when-writable" }).close();
+    } finally {
+      process.chdir(before);
+    }
   });
 });
 

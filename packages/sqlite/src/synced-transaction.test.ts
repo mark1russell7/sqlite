@@ -164,7 +164,7 @@ describe("syncedTransaction", () => {
   it("throws the restore error after a commit, and keeps the commit", () => {
     const failing = {
       exec: (sql: string): void => {
-        if (sql === "PRAGMA synchronous = 1") throw new Error("the restore failed");
+        if (sql === 'PRAGMA "main".synchronous = 1') throw new Error("the restore failed");
         db.exec(sql);
       },
       prepare: (sql: string) => db.prepare(sql),
@@ -175,5 +175,14 @@ describe("syncedTransaction", () => {
     expect(() => syncedTransaction(failing, () => insert(1))).toThrow("the restore failed");
     expect(count()).toBe(1);
     expect(synchronous()).toBe(2);
+  });
+
+  it("sets FULL for an attached database too, and sets its earlier value again", () => {
+    db.exec(`ATTACH '${join(folder, "b.db")}' AS "the second"`);
+    db.exec('PRAGMA "the second".synchronous = OFF');
+    const second = (): number => (db.prepare('PRAGMA "the second".synchronous').get() as { synchronous: number }).synchronous;
+    const during = syncedTransaction(db, () => [synchronous(), second()]);
+    expect(during).toEqual([2, 2]);
+    expect([synchronous(), second()]).toEqual([1, 0]);
   });
 });

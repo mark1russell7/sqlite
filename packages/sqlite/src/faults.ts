@@ -5,6 +5,8 @@
  * @packageDocumentation
  */
 
+import { errorMessage } from "@mark1russell7/text";
+
 /** The kind of a fault of SQLite, from its primary result code. */
 export type SqliteFaultKind =
   | "sql"
@@ -53,13 +55,11 @@ export interface SqliteFault {
   readonly extendedCode: number;
   /** This value is the message of the error. */
   readonly message: string;
-  /** This value is the error of SQLite. It can be the cause of the error that the caller got. */
+  /**
+   * This value is the error of SQLite. It can be the cause of the error that the caller got. An error of a different
+   * realm, for example of `node:vm`, has the fields of an `Error`, but `instanceof Error` is false for it.
+   */
   readonly error: Error;
-}
-
-/** This function gives the message of an error. */
-export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** The kind of each primary result code of SQLite. */
@@ -122,9 +122,12 @@ export const SQLITE_FAULT_ACTIONS: Readonly<Record<SqliteFaultKind, SqliteFaultA
 /** The longest chain of causes that `sqliteFault` reads. */
 const MAX_DEPTH = 16;
 
-/** This function tells if a value is an error of `node:sqlite`. */
+/** This function tells if a value is an object. An error of a different realm is an object, and not an `Error` of this realm. */
+const isObject = (value: unknown): value is { readonly code?: unknown; readonly errcode?: unknown; readonly cause?: unknown } => typeof value === "object" && value !== null;
+
+/** This function tells if a value is an error of `node:sqlite`. It reads the fields only, so the realm of the error has no effect. */
 function isSqliteError(value: unknown): value is Error & { readonly errcode: number } {
-  return value instanceof Error && (value as { code?: unknown }).code === "ERR_SQLITE_ERROR" && typeof (value as { errcode?: unknown }).errcode === "number";
+  return isObject(value) && value.code === "ERR_SQLITE_ERROR" && typeof value.errcode === "number";
 }
 
 /**
@@ -136,11 +139,11 @@ function isSqliteError(value: unknown): value is Error & { readonly errcode: num
  */
 export function sqliteFault(error: unknown): SqliteFault | undefined {
   let value: unknown = error;
-  for (let depth = 0; depth < MAX_DEPTH && value instanceof Error; depth++) {
+  for (let depth = 0; depth < MAX_DEPTH && isObject(value); depth++) {
     if (isSqliteError(value)) {
       const code = value.errcode & 0xff;
       const kind = KINDS[code] ?? "other";
-      return { kind, action: SQLITE_FAULT_ACTIONS[kind], code, extendedCode: value.errcode, message: value.message, error: value };
+      return { kind, action: SQLITE_FAULT_ACTIONS[kind], code, extendedCode: value.errcode, message: errorMessage(value), error: value };
     }
     value = value.cause;
   }

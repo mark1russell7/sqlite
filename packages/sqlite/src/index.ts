@@ -50,6 +50,7 @@ export {
   type LogRecord,
   type PruneOptions,
   type PruneRecord,
+  type Pruned,
   type ReadOptions,
   type RedactOptions,
   type Redaction,
@@ -101,6 +102,7 @@ export {
   type CopyDatabasesOptions,
 } from "./folder-copy.ts";
 export { copyFolder } from "./folder-files.ts";
+export type { FileOperation, FileOutcome, FileOutcomeKind, FileTelemetry } from "./file-facts.ts";
 export type { DatabaseFacts, FileCopy, FolderCopy, FolderOperation, FolderTelemetry } from "./folder-facts.ts";
 export {
   listRecoveries,

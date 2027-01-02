@@ -46,6 +46,7 @@ export {
   type LogRecord,
   type PruneOptions,
   type PruneRecord,
+  type Pruned,
   type ReadOptions,
   type RedactOptions,
   type Redaction,

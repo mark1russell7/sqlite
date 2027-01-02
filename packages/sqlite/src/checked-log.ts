@@ -5,19 +5,23 @@
  *
  * @packageDocumentation
  */
+import { booleanOf, fieldOf, isRecord, numberOf, recordOf as recordIn, textOf } from "@mark1russell7/optional/read";
+import { errorMessage } from "@mark1russell7/text";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "./database.ts";
 import type { LogRecord } from "./event-log.ts";
 import { logFileOn, openEventLog, type EventLogFile, type EventLogFileOptions } from "./event-log-file.ts";
-import { messageOf, sqliteFault, type SqliteFault, type SqliteFaultAction, type SqliteFaultKind } from "./faults.ts";
+import { sqliteFault, type SqliteFault, type SqliteFaultAction, type SqliteFaultKind } from "./faults.ts";
+import { observed, type FileOutcome, type FileTelemetry } from "./file-facts.ts";
 import {
   checkIntegrity,
   COMPANIONS,
   IntegrityError,
   quarantineFolder,
   salvageEventLog,
+  salvageOutcome,
   syncFile,
   syncFolder,
   type Integrity,
@@ -33,6 +37,8 @@ export interface CheckedEventLogOptions<E> extends EventLogFileOptions<E> {
   readonly check?: IntegrityOptions | undefined;
   /** These values are the folder of the quarantine and the time in its name. */
   readonly quarantine?: QuarantineOptions | undefined;
+  /** This value gives telemetry to the check before the open and to a recovery. The default is no telemetry. */
+  readonly telemetry?: FileTelemetry | undefined;
 }
 
 /**
@@ -178,7 +184,8 @@ function openWith<E extends LogRecord>(
   options: CheckedEventLogOptions<E> | UncheckedEventLogOptions<E>,
   seam: (step: string) => void,
 ): CheckedEventLog<E> | UncheckedEventLog<E> {
-  const { check = { quick: true }, quarantine: given = {}, ...logOptions } = options;
+  const { check = { quick: true }, quarantine: given = {}, telemetry, ...logOptions } = options;
+  const recovery = (work: () => CheckedEventLog<E>): CheckedEventLog<E> => observed(telemetry, "recovery", work, recoveryOutcome);
   if (path === ":memory:" || path === "") return { kind: "created", log: openEventLog(path, parse, logOptions) };
   // One time gives the name of the folder and the time of the record
   const where = { ...given, now: given.now ?? new Date() };
@@ -186,7 +193,7 @@ function openWith<E extends LogRecord>(
   const readOnly = logOptions.readOnly === true;
   if (existsSync(recordOf(path))) {
     if (readOnly) throw new Error(`The recovery of ${path} is not complete. An open without readOnly completes it.`);
-    return finish(path, parse, logOptions, readRecord(recordOf(path)), seam);
+    return recovery(() => finish(path, parse, logOptions, loadedRecord(path), seam));
   }
   // A salvage file with no record is from a salvage that did not complete
   if (!readOnly) removeSalvage(path);
@@ -195,25 +202,41 @@ function openWith<E extends LogRecord>(
 
   if (!present.includes("")) {
     if (readOnly) throw new IntegrityError([`The path ${path} has no database file, but it has ${present.map((suffix) => basename(path) + suffix).join(", ")}.`]);
-    const record: RecoveryRecord = { format: RECORD_FORMAT, kind: "orphan-journal", folder: freeFolder(path, where), at };
-    writeRecord(path, record);
-    seam("recorded");
-    return finish(path, parse, logOptions, record, seam);
+    return recovery(() => {
+      const record: RecoveryRecord = { format: RECORD_FORMAT, kind: "orphan-journal", folder: freeFolder(path, where), at };
+      writeRecord(path, record);
+      seam("recorded");
+      return finish(path, parse, logOptions, record, seam);
+    });
   }
 
-  const first = checkAndOpen(path, parse, logOptions, check);
+  const first = checkAndOpen(path, parse, logOptions, check === false ? false : { telemetry, ...check });
   if (first.kind !== "broken") return first;
   if (readOnly) {
     if (first.cause.kind === "integrity") throw new IntegrityError(first.cause.integrity.problems);
     throw first.error;
   }
+  const { cause } = first;
+  return recovery(() => recover(path, parse, logOptions, { cause, where, at, telemetry }, seam));
+}
 
+/** The facts of a recovery before its first step. */
+interface RecoveryStart {
+  readonly cause: RecoveryCause;
+  readonly where: QuarantineOptions;
+  readonly at: string;
+  readonly telemetry: FileTelemetry | undefined;
+}
+
+/** This function does the steps of the recovery of a broken file. */
+function recover<E extends LogRecord>(path: string, parse: Parse<E>, logOptions: EventLogFileOptions<E>, start: RecoveryStart, seam: (step: string) => void): CheckedEventLog<E> {
+  const { cause, where, at, telemetry } = start;
   // Step 1: the salvage. The broken file does not change, and the close of the new log moves its WAL into its file.
   const salvage = salvageOf(path);
   const target = openEventLog(salvage, parse, logOptions);
   let counts: SalvageCounts;
   try {
-    const salvaged = salvageEventLog(path, target, { parse });
+    const salvaged = salvageEventLog(path, target, { parse, telemetry });
     counts = { kept: salvaged.added + salvaged.duplicate, lost: salvaged.lost + salvaged.conflict, ...(salvaged.lostUncertain === true ? { lostUncertain: true } : {}), problems: salvaged.problems };
     seam("salvaged");
   } finally {
@@ -224,12 +247,19 @@ function openWith<E extends LogRecord>(
   syncFile(salvage);
 
   // Step 2: the record marks the salvage complete
-  const record: RecoveryRecord = { format: RECORD_FORMAT, kind: "recovered", folder: freeFolder(path, where), at, cause: storedCause(first.cause), salvage: counts };
+  const record: RecoveryRecord = { format: RECORD_FORMAT, kind: "recovered", folder: freeFolder(path, where), at, cause: storedCause(cause), salvage: counts };
   writeRecord(path, record);
   seam("recorded");
   const result = finish(path, parse, logOptions, record, seam);
   // The first open gives the fault with its error of SQLite. The record keeps no error object.
-  return result.kind === "recovered" ? { ...result, cause: first.cause } : result;
+  return result.kind === "recovered" ? { ...result, cause } : result;
+}
+
+/** This function gives the outcome of a recovery for its telemetry. Each recovery has a problem: the cause that started it. */
+function recoveryOutcome<E extends LogRecord>(result: CheckedEventLog<E>): FileOutcome {
+  if (result.kind !== "recovered") return { kind: "orphan-journal", facts: {}, problem: "orphan-journal" };
+  const { kept, lost, lostUncertain } = result.salvage;
+  return { ...salvageOutcome(kept, lost, lostUncertain === true), problem: result.cause.kind === "fault" ? result.cause.fault.kind : "corrupt" };
 }
 
 /** The result of the first open: a log that passed its check, a log with no check, or the cause of a recovery. */
@@ -324,11 +354,38 @@ function removeSalvage(path: string): void {
   rmSync(`${recordOf(path)}.tmp`, { force: true });
 }
 
+/**
+ * This function gives the folder of a quarantine as its record holds it. A folder next to the database file gives its name,
+ * so the record stays right when the data folder moves. A different folder gives its full path.
+ */
+function storedFolder(path: string, folder: string): string {
+  const full = resolve(folder);
+  return dirname(full) === dirname(resolve(path)) ? basename(full) : full;
+}
+
+/**
+ * This function gives the path of the folder of a quarantine from its record. A name is a folder next to the database
+ * file. An earlier version wrote the path that it had, and that path can be wrong after a move of the data folder. Then
+ * the folder next to the database file replaces it.
+ */
+function loadedFolder(path: string, stored: string): string {
+  const beside = join(dirname(path), basename(stored));
+  if (basename(stored) === stored) return beside;
+  if (existsSync(stored)) return stored;
+  return existsSync(beside) || !existsSync(dirname(stored)) ? beside : stored;
+}
+
+/** This function reads the record of a recovery that is not complete, with the path of its folder. */
+function loadedRecord(path: string): RecoveryRecord {
+  const record = readRecord(recordOf(path));
+  return { ...record, folder: loadedFolder(path, record.folder) };
+}
+
 /** This function writes the record of a recovery. A rename makes the record complete in one step. */
 function writeRecord(path: string, record: RecoveryRecord): void {
   const file = recordOf(path);
   const temporary = `${file}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`);
+  writeFileSync(temporary, `${JSON.stringify({ ...record, folder: storedFolder(path, record.folder) }, null, 2)}\n`);
   syncFile(temporary);
   renameSync(temporary, file);
   syncFolder(dirname(path));
@@ -341,26 +398,33 @@ function readRecord(file: string): RecoveryRecord {
   try {
     value = JSON.parse(text);
   } catch (error) {
-    throw new Error(`The recovery record ${file} is not valid JSON: ${messageOf(error)}`);
+    throw new Error(`The recovery record ${file} is not valid JSON: ${errorMessage(error)}`);
   }
   if (isRecoveryRecord(value)) return value;
   throw new Error(`The recovery record ${file} has a format that this version does not know.`);
 }
 
-/** This function tells if a value is an object, and not `null` or a list. */
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/** This function tells if a value is a list of texts. */
+const isTexts = (value: unknown): boolean => Array.isArray(value) && value.every((text) => typeof text === "string");
+
+/** This function tells if a parsed value has each field of the cause of a recovery. */
+function isStoredCause(value: unknown): value is StoredCause {
+  if (textOf(value, "kind") === "integrity") {
+    const integrity = recordIn(value, "integrity");
+    return booleanOf(integrity, "ok") !== undefined && isTexts(fieldOf(integrity, "problems"));
+  }
+  const fault = recordIn(value, "fault");
+  const texts = ["kind", "action", "message"].every((key) => textOf(fault, key) !== undefined);
+  return textOf(value, "kind") === "fault" && texts && numberOf(fault, "code") !== undefined && numberOf(fault, "extendedCode") !== undefined;
 }
 
 /** This function tells if a parsed value has each field of a record of a recovery. */
 function isRecoveryRecord(value: unknown): value is RecoveryRecord {
-  if (!isObject(value) || value["format"] !== RECORD_FORMAT || typeof value["folder"] !== "string" || typeof value["at"] !== "string") return false;
+  if (!isRecord(value) || value["format"] !== RECORD_FORMAT || textOf(value, "folder") === undefined || textOf(value, "at") === undefined) return false;
   if (value["kind"] === "orphan-journal") return true;
   if (value["kind"] !== "recovered") return false;
-  const cause = value["cause"];
-  const salvage = value["salvage"];
-  const causeOk = isObject(cause) && ((cause["kind"] === "integrity" && isObject(cause["integrity"])) || (cause["kind"] === "fault" && isObject(cause["fault"])));
-  return causeOk && isObject(salvage) && typeof salvage["kept"] === "number" && typeof salvage["lost"] === "number" && Array.isArray(salvage["problems"]);
+  const salvage = recordIn(value, "salvage");
+  return isStoredCause(value["cause"]) && numberOf(salvage, "kept") !== undefined && numberOf(salvage, "lost") !== undefined && isTexts(fieldOf(salvage, "problems"));
 }
 
 /**
@@ -393,7 +457,8 @@ export function listRecoveries(path: string, options: Pick<QuarantineOptions, "f
   for (const id of names) {
     if (!id.startsWith(`${name}.broken-`) || id === open) continue;
     const folder = join(parent, id);
-    if (!statSync(folder).isDirectory()) continue;
+    // A broken link, or a folder that a different program removed after the read of the names, has no facts
+    if (statSync(folder, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
     entries.push(entryOf(id, folder, join(folder, `${name}.recovery.json`)));
   }
   return entries.sort(byTimeAndId);
@@ -417,7 +482,7 @@ function entryOf(id: string, folder: string, file: string): RecoveryEntry {
   try {
     record = readRecord(file);
   } catch (error) {
-    return { kind: "no-read", id, folder, problem: messageOf(error) };
+    return { kind: "no-read", id, folder, problem: errorMessage(error) };
   }
   if (record.kind === "orphan-journal") return { kind: "orphan-journal", id, folder, at: record.at };
   return { kind: "recovered", id, folder, at: record.at, cause: loadedCause(record.cause), salvage: record.salvage };

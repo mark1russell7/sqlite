@@ -5,6 +5,7 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
+import { sqliteFault } from "./faults.ts";
 import { readTransaction, syncedTransaction, transaction } from "./transaction.ts";
 import { statementFacts, traceConnection, type SqlTrace, type StatementFacts, type TransactionFacts } from "./trace.ts";
 
@@ -22,6 +23,10 @@ describe("statementFacts", () => {
     ["DELETE FROM [old rows] WHERE at < 5", "DELETE", "[old rows]", "DELETE [old rows]"],
     ["WITH recent AS (SELECT * FROM events) SELECT * FROM recent", "SELECT", "recent", "SELECT recent"],
     ["WITH r AS (SELECT 1) DELETE FROM t WHERE id IN r", "DELETE", "t", "DELETE t"],
+    ["SELECT a IS DISTINCT FROM b FROM t", "SELECT", "t", "SELECT t"],
+    ["SELECT a IS NOT DISTINCT FROM 1, b IS DISTINCT FROM c FROM main.t", "SELECT", "main.t", "SELECT main.t"],
+    ["SELECT DISTINCT a FROM t", "SELECT", "t", "SELECT t"],
+    ["SELECT 1 IS DISTINCT FROM 2", "SELECT", undefined, "SELECT"],
     ["CREATE TABLE IF NOT EXISTS t (x)", "CREATE TABLE", "t", "CREATE TABLE t"],
     ["CREATE UNIQUE INDEX i ON t (x)", "CREATE INDEX", "t", "CREATE INDEX t"],
     ["CREATE VIRTUAL TABLE docs USING fts5(body)", "CREATE VIRTUAL TABLE", "docs", "CREATE VIRTUAL TABLE docs"],
@@ -103,6 +108,21 @@ describe("traceConnection", () => {
       ["SELECT t", 1],
     ]);
     db.close();
+  });
+
+  it("gives one span with the error to a statement that does not compile, and no span when the trace is not live", () => {
+    const { trace, statements } = recorder();
+    const db = openDatabase(":memory:", { trace });
+    expect(() => db.prepare("SELECT x FROM missing")).toThrow("no such table");
+    expect(statements).toHaveLength(1);
+    expect(statements[0]).toMatchObject({ facts: { summary: "SELECT missing" }, ended: 1 });
+    expect(sqliteFault(statements[0]?.error)?.kind).toBe("sql");
+    db.close();
+    const quiet = recorder();
+    const other = openDatabase(":memory:", { trace: { ...quiet.trace, live: () => false } });
+    expect(() => other.prepare("SELECT x FROM missing")).toThrow("no such table");
+    expect(quiet.statements).toEqual([]);
+    other.close();
   });
 
   it("ends the span of iterate at the last row, at a break, and at an error", () => {

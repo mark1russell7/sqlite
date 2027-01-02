@@ -59,6 +59,22 @@ export const MEASURE_GROWTH: Readonly<Record<Measure, GrowthClass>> = {
 /** The sizes of the rungs of the ladder: 10^3 to 10^7 events. One event takes approximately 1 KiB, so the files are 1 MB to 10 GB. */
 export const RUNG_EVENTS: readonly number[] = [1e3, 1e4, 1e5, 1e6, 1e7];
 
+/** The bytes that the file of a rung takes for each event, for a first rung with no measure of a rung before it. */
+const FIRST_EVENT_BYTES = 2000;
+
+/** The free space that a rung needs next to its file, in bytes: the WAL file, and the records of the job. */
+const SPACE_RESERVE = 512 * 2 ** 20;
+
+/**
+ * This function gives the free space that a rung needs, in bytes. An index that the measure `migrate` builds again goes
+ * through a temporary file, and the WAL file then holds its pages. Thus a rung needs two times its file and a reserve.
+ * The size of each event comes from the file of the rung before it.
+ */
+export function spaceOf(events: number, before: Pick<Built, "events" | "bytes"> | undefined): number {
+  const each = before === undefined ? FIRST_EVENT_BYTES : before.bytes / before.events;
+  return Math.ceil(2 * events * each) + SPACE_RESERVE;
+}
+
 /** The count of characters of the padding of each event. With its other fields, one event takes approximately 1 KiB in the file. */
 export const PAD_CHARS = 900;
 
@@ -150,6 +166,8 @@ export interface ScaleRecord {
   readonly sqlite: string;
   readonly cpu: string;
   readonly built: Built;
+  /** The rungs that the job measures, from its plan. The growth gate finds a rung with no value by it. An older record has none. */
+  readonly planned?: readonly number[];
   readonly measures: readonly MeasureValues[];
   /** Each measure that a child skipped, with its reason. A skip is not a value. */
   readonly skipped: readonly { readonly measure: string; readonly reason: string }[];

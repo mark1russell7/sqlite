@@ -5,6 +5,8 @@
  * @packageDocumentation
  */
 import type { SqlConnection } from "./connection.ts";
+import { checkName } from "./sql-name.ts";
+import { refusePromise } from "./thenable.ts";
 import { transaction } from "./transaction.ts";
 
 /**
@@ -138,6 +140,8 @@ export function migrate<D extends SqlConnection>(db: D, migrations: readonly Mig
   }
   /** This function tells if a version is newer than the steps, and throws for such a version unless `newer` is `keep`. */
   const isNewer = (version: number): boolean => {
+    // A different program can use user_version for its own number
+    if (version < 0) throw new Error(`The ${name} has the schema version ${String(version)}, and a version is a count of steps of 0 or more. The file is from a different program.`);
     if (version <= known) return false;
     if (newer === "keep") return true;
     throw new Error(`The ${name} has the schema version ${String(version)}, and this code knows only ${String(known)}. Use a newer version of the app.`);
@@ -156,7 +160,7 @@ export function migrate<D extends SqlConnection>(db: D, migrations: readonly Mig
         // A different process did this step. The loop then does the next one.
         if (isNewer(current) || current !== at) return current;
         if (typeof change === "string") db.exec(change);
-        else change(db);
+        else refusePromise(change(db), `The step ${String(at + 1)} of the ${name} must be synchronous. The step rolled back.`);
         check();
         setSchemaVersion(db, part, at + 1);
         return at + 1;
@@ -193,24 +197,15 @@ function withoutForeignKeys(db: SqlConnection, what: string, work: (check: () =>
  */
 export type ColumnDefinitions = Readonly<Record<string, string>>;
 
-const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-/** This function throws when a name is not a plain SQL name, or when it starts with `sqlite_`. */
-function checkIdentifier(what: string, name: string): void {
-  if (!IDENTIFIER.test(name) || name.toLowerCase().startsWith("sqlite_")) {
-    throw new RangeError(`${what} must be a name of letters, digits and underscores that does not start with sqlite_, not ${JSON.stringify(name)}.`);
-  }
-}
-
 /**
  * This function gives the names of the columns of a table, in the order of the table. A table that does not exist gives an
- * empty list.
+ * empty list. A generated column is not in the list, because a row cannot give it a value.
  *
  * @param db - The connection.
  * @param table - The name of the table.
  */
 export function tableColumns(db: SqlConnection, table: string): string[] {
-  checkIdentifier("The name of a table", table);
+  checkName("The name of a table", table);
   return (db.prepare("SELECT name FROM pragma_table_info(?)").all(table) as { name: string }[]).map((row) => row.name);
 }
 
@@ -230,8 +225,11 @@ export function tableColumns(db: SqlConnection, table: string): string[] {
  */
 export function addMissingColumns(db: SqlConnection, table: string, columns: ColumnDefinitions): string[] {
   const names = Object.keys(columns);
-  for (const name of names) checkIdentifier("The name of a column", name);
-  const present = new Set(tableColumns(db, table).map((name) => name.toLowerCase()));
+  for (const name of names) checkName("The name of a column", name);
+  checkName("The name of a table", table);
+  // pragma_table_xinfo also has the generated columns. A row with the value 1 is a hidden column of a virtual table.
+  const rows = db.prepare("SELECT name FROM pragma_table_xinfo(?) WHERE hidden <> 1").all(table) as { name: string }[];
+  const present = new Set(rows.map(({ name }) => name.toLowerCase()));
   if (present.size === 0) throw new Error(`The table ${table} does not exist. Make the table before you add columns to it.`);
   const added: string[] = [];
   for (const name of names) {

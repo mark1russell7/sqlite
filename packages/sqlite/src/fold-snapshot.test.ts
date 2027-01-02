@@ -8,6 +8,7 @@ import { eventLog, type EventLog, type LogRecord } from "./event-log.ts";
 import { FOLD_SNAPSHOT_PART, FOLD_SNAPSHOT_SCHEMA_VERSION, foldSnapshot, type FoldMark, type FoldRow, type FoldSnapshot } from "./fold-snapshot.ts";
 import { openFoldSnapshot } from "./fold-snapshot-file.ts";
 import { schemaVersion, setSchemaVersion } from "./migrate.ts";
+import { closeQuietly } from "../test/helpers.ts";
 
 interface Note extends LogRecord {
   readonly name: string;
@@ -20,15 +21,6 @@ const ROWS: readonly FoldRow[] = [
   { part: "report", value: '{"id":"r1"}' },
   { part: "report", value: '{"id":"r2"}' },
 ];
-
-/** This function closes the connection. It ignores the error of a connection that the test closed. */
-function closeQuietly(db: { close(): void }): void {
-  try {
-    db.close();
-  } catch {
-    // The test closed the connection
-  }
-}
 
 let db: DatabaseSync;
 let logDb: DatabaseSync;
@@ -129,6 +121,64 @@ describe("the snapshot of a fold", () => {
     expect(readAll(store)).toBeUndefined();
     expect(store.write(KEY, SECOND, [])).toBe(0);
     expect(readAll(store)).toEqual({ mark: SECOND, rows: [] });
+  });
+
+  it("refuses the next row of an iterator that the work kept", () => {
+    const store = foldSnapshot(db);
+    store.write(KEY, SECOND, ROWS);
+    const kept = store.read(KEY, log, (_mark, rows) => {
+      const iterator = rows[Symbol.iterator]();
+      expect(iterator.next().done).toBe(false);
+      return iterator;
+    });
+    expect(() => kept?.next()).toThrow("valid only in the work of its read");
+  });
+
+  it("accepts a write in chunks after rows with an iterator that throws, and closes the rows of a stopped write", async () => {
+    const store = foldSnapshot(db);
+    const bad: Iterable<FoldRow> = {
+      [Symbol.iterator]: () => {
+        throw new Error("no iterator");
+      },
+    };
+    await expect(store.writeInChunks(KEY, SECOND, bad)).rejects.toThrow("no iterator");
+    let closed = false;
+    function* rows(): Generator<FoldRow> {
+      try {
+        for (;;) yield { part: "item", value: "x" };
+      } finally {
+        closed = true;
+      }
+    }
+    const pause = async (): Promise<void> => {
+      store.clear();
+      return Promise.resolve();
+    };
+    await expect(store.writeInChunks(KEY, SECOND, rows(), { rows: 2, pause })).rejects.toThrow("A clear of the snapshot stopped the write");
+    expect(closed).toBe(true);
+    expect(await store.writeInChunks(KEY, SECOND, ROWS)).toBe(3);
+  });
+
+  it("gives the count of a write in chunks when only the removal of the old rows fails", async () => {
+    const store = foldSnapshot(db);
+    store.write(KEY, SECOND, Array.from({ length: 10 }, () => ({ part: "old", value: "x" })));
+    const pause = (): Promise<void> => (readAll(store)?.mark.seq === 3 ? Promise.reject(new Error("the disk is full")) : Promise.resolve());
+    expect(await store.writeInChunks(KEY, { seq: 3, id: "e-c" }, ROWS, { rows: 2, pause })).toBe(3);
+    expect(readAll(store)).toEqual({ mark: { seq: 3, id: "e-c" }, rows: ROWS });
+    expect(await store.writeInChunks(KEY, SECOND, ROWS)).toBe(3);
+  });
+
+  it("swaps the rows in a file with a view of a missing table, and keeps a view of the rows and the setting", async () => {
+    const store = foldSnapshot(db);
+    const table = (db.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%rows%' ORDER BY length(name) LIMIT 1").get() as { name: string }).name;
+    db.exec(`CREATE VIEW broken AS SELECT * FROM missing; CREATE VIEW parts AS SELECT count(*) AS n FROM "${table}"`);
+    store.write(KEY, SECOND, [{ part: "a", value: "b" }]);
+    for (const legacy of [0, 1]) {
+      db.exec(`PRAGMA legacy_alter_table = ${String(legacy)}`);
+      expect(await store.writeInChunks(KEY, SECOND, ROWS)).toBe(3);
+      expect(db.prepare("SELECT n FROM parts").get()).toEqual({ n: 3 });
+      expect(db.prepare("PRAGMA legacy_alter_table").get()).toEqual({ legacy_alter_table: legacy });
+    }
   });
 
   it("refuses the rows after the work of the read", () => {

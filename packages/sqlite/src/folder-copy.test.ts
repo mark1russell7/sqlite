@@ -9,7 +9,7 @@ import * as fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
 import { sqliteFault } from "./faults.ts";
-import { checkDatabases, copyDatabases, databaseFacts, databaseNames } from "./folder-copy.ts";
+import { checkDatabases, copyDatabases, databaseFacts, databaseNames, fileKind } from "./folder-copy.ts";
 import { copyFolder } from "./folder-files.ts";
 import { checkIntegrity, snapshot } from "./recovery.ts";
 
@@ -258,5 +258,44 @@ describe("the mode of snapshot", () => {
     expect(atStart).toEqual({ rights: 0o600, bytes: 0 });
     expect(mode(join(to, "copy.db"))).toBe(0o600);
     expect(readdirSync(to)).toEqual(["copy.db"]);
+  });
+});
+
+describe("a file that the process cannot read, and a lock", () => {
+  const canHide = POSIX && process.getuid?.() !== 0;
+
+  it.runIf(canHide)("does not stop the check or the copy of the different databases", () => {
+    const from = folder();
+    store(join(from, "a.db"), 1);
+    store(join(from, "c.db"), 2);
+    writeFileSync(join(from, "b.db"), "hidden");
+    chmodSync(join(from, "b.db"), 0);
+    expect(databaseNames(from)).toEqual(["a.db", "b.db", "c.db"]);
+    const facts = checkDatabases(from);
+    expect(facts.map(({ name, problem }) => [name, problem === null])).toEqual([["a.db", true], ["b.db", false], ["c.db", true]]);
+    const to = join(folder(), "copy");
+    expect(copyDatabases(from, to).map(({ name, problem }) => [name, problem === null])).toEqual([["a.db", true], ["b.db", false], ["c.db", true]]);
+    expect(readdirSync(to)).toEqual(["a.db", "c.db"]);
+  });
+
+  it("gives the kind of each file with no error", () => {
+    const from = folder();
+    store(join(from, "a.db"), 1);
+    writeFileSync(join(from, "note.txt"), "text");
+    expect(fileKind(join(from, "a.db"))).toBe("database");
+    expect(fileKind(join(from, "note.txt"))).toBe("file");
+    expect(fileKind(join(from, "missing.db"))).toBe("gone");
+  });
+
+  it("waits for a lock only for the time of busyTimeoutMs, and gives the fault busy", () => {
+    const from = folder();
+    const db = new DatabaseSync(join(from, "a.db"));
+    opened.push(db);
+    db.exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (x); BEGIN EXCLUSIVE");
+    const start = performance.now();
+    expect(checkDatabases(from, { busyTimeoutMs: 20 })).toMatchObject([{ name: "a.db", fault: "busy" }]);
+    expect(databaseFacts(from, "a.db", { busyTimeoutMs: 20 }).fault).toBe("busy");
+    // The default of a connection is 5 seconds for each of the two
+    expect(performance.now() - start).toBeLessThan(4000);
   });
 });

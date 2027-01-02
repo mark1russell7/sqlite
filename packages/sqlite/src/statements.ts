@@ -17,9 +17,10 @@ export interface StatementSource<S extends SourcedStatement> {
 }
 
 /**
- * The characters that the tokenizer of SQLite reads as a space. The vertical tab is not one of them: SQLite refuses it.
+ * The characters that the tokenizer of SQLite reads as a space. The vertical tab is not one of them: SQLite refuses it. The
+ * byte order mark is one of them, and a text file can start with it.
  */
-const SPACES: ReadonlySet<string> = new Set([" ", "\t", "\n", "\f", "\r"]);
+const SPACES: ReadonlySet<string> = new Set([" ", "\t", "\n", "\f", "\r", "\uFEFF"]);
 
 /**
  * This function gives the index of the first character after the spaces, the comments and the empty statements. A line
@@ -44,6 +45,46 @@ function skipEmpty(sql: string, from: number): number {
   return at;
 }
 
+/** The character that ends each quote of SQL. */
+const QUOTES: ReadonlyMap<string, string> = new Map([["'", "'"], ['"', '"'], ["`", "`"], ["[", "]"]]);
+
+/** The parts of a statement that the search for its end looks at: a word, a quote, a comment or the end of the statement. */
+const TOKEN = /[A-Za-z_]\w*|--|\/\*|['"`[;]/g;
+
+/** A statement with `CREATE` and `TRIGGER` in its first words can be a trigger. `EXPLAIN QUERY PLAN CREATE TEMPORARY TRIGGER` is the longest start. */
+const TRIGGER_WORDS = 6;
+
+/**
+ * This function gives an index at or after the end of the statement that starts at an index. The end is the first `;` out
+ * of a quote and a comment. The body of a trigger has more statements, and `; END;` ends it.
+ */
+function windowEnd(sql: string, from: number): number {
+  const words: string[] = [];
+  let isTrigger = false;
+  // The two last tokens, because a trigger ends with the three tokens `;`, `END` and `;`
+  let before = "";
+  let last = "";
+  TOKEN.lastIndex = from;
+  for (let match = TOKEN.exec(sql); match !== null; match = TOKEN.exec(sql)) {
+    const token = match[0].toUpperCase();
+    if (token === ";" && (!isTrigger || (before === ";" && last === "END"))) return match.index + 1;
+    // A quote in a quote has two characters, and it reads as the end of one quote and the start of the next
+    const close = token === "--" ? "\n" : token === "/*" ? "*/" : QUOTES.get(token);
+    if (close !== undefined) {
+      const end = sql.indexOf(close, TOKEN.lastIndex);
+      if (end === -1) return sql.length;
+      TOKEN.lastIndex = end + close.length;
+      if (close === "\n" || close === "*/") continue;
+    } else if (words.length < TRIGGER_WORDS) {
+      words.push(token);
+      isTrigger = words.includes("CREATE") && words.includes("TRIGGER");
+    }
+    before = last;
+    last = token;
+  }
+  return sql.length;
+}
+
 /**
  * This function gives each statement of a SQL text in order, compiled by `db.prepare`. Use it to run a script that has
  * several statements.
@@ -65,7 +106,8 @@ function skipEmpty(sql: string, from: number): number {
 export function* eachStatement<S extends SourcedStatement>(db: StatementSource<S>, sql: string): Generator<S, void, undefined> {
   let at = skipEmpty(sql, 0);
   while (at < sql.length) {
-    const rest = sql.slice(at);
+    // SQLite copies the full text that it gets. Thus the function gives it one statement, and the cost grows with the text.
+    const rest = sql.slice(at, windowEnd(sql, at));
     const statement = db.prepare(rest);
     const text = statement.sourceSQL;
     if (text.length === 0 || !rest.startsWith(text)) {

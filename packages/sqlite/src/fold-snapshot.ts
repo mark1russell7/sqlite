@@ -118,8 +118,9 @@ export interface FoldSnapshot {
    * snapshot, and a read after it gives the new snapshot. The table of the snapshot has only the rows of the snapshot.
    *
    * The function reads `rows` over all the pauses. Thus the rows must come from a value that does not change in the
-   * write. When `rows` throws or a transaction fails, the old snapshot stays, and the promise rejects with that error. The
-   * next write removes the rows of the stopped write. A `clear` before the swap stops the write, and the promise rejects.
+   * write. When `rows` throws or a transaction fails before the swap, the old snapshot stays, and the promise rejects with
+   * that error. The next write removes the rows of the stopped write. After the swap, an error of the removal does not
+   * reject the promise, because the new snapshot is complete. The next write in chunks then removes the old rows. A `clear` before the swap stops the write, and the promise rejects.
    * A second write of this object in the write is an error.
    *
    * A different object, connection or process can write or clear the snapshot in the write. Then the promise rejects at
@@ -194,6 +195,18 @@ export function foldSnapshot(db: SqlConnection): FoldSnapshot {
       await pause();
     }
   };
+  // This function does the work of the swap in one transaction with `legacy_alter_table` on. Without it, SQLite reads each
+  // view of the file at a rename. The rename then fails for a view that names a table that is not there, and it changes the
+  // name in a view of the app that reads the rows.
+  const swap = (work: () => void): void => {
+    const before = Number((db.prepare("PRAGMA legacy_alter_table").get() as { legacy_alter_table?: number | bigint } | undefined)?.legacy_alter_table ?? 0);
+    db.exec("PRAGMA legacy_alter_table = ON");
+    try {
+      transaction(db, work);
+    } finally {
+      if (before === 0) db.exec("PRAGMA legacy_alter_table = OFF");
+    }
+  };
   // This function gives the step after each transaction of a write in chunks: the checkpoint, and then the pause.
   const stepAfter = (pause: () => Promise<void>, copy: boolean) => async (): Promise<void> => {
     if (copy) checkpoint(db, "PASSIVE");
@@ -209,11 +222,16 @@ export function foldSnapshot(db: SqlConnection): FoldSnapshot {
         const mark: FoldMark = { seq: row.seq, id: row.id };
         if (log.get(mark.id)?.seq !== mark.seq) return undefined;
         let open = true;
+        const checkOpen = (): void => {
+          if (!open) throw new Error("The rows of a snapshot are valid only in the work of its read.");
+        };
         const iterable: Iterable<FoldRow> = {
           *[Symbol.iterator]() {
-            if (!open) throw new Error("The rows of a snapshot are valid only in the work of its read.");
+            checkOpen();
             let read = 0;
             for (const one of rows.iterate() as Iterable<{ part: string; value: string }>) {
+              // A work can keep the iterator. After the read transaction, its next rows can be from a different snapshot.
+              checkOpen();
               read += 1;
               yield { part: one.part, value: one.value };
             }
@@ -251,12 +269,12 @@ export function foldSnapshot(db: SqlConnection): FoldSnapshot {
       if (!Number.isSafeInteger(size) || size < 1) throw new RangeError(`The rows of a chunk must be a whole number of 1 or more, not ${String(size)}.`);
       if (!(chars >= 1)) throw new RangeError(`The characters of a chunk must be 1 or more, not ${String(chars)}.`);
       if (writing !== undefined) throw new Error("A write in chunks of the snapshot is in progress.");
+      const iterator = given[Symbol.iterator]();
       const own = { cleared: false };
       writing = own;
       const check = (): void => {
         if (own.cleared) throw new Error("A clear of the snapshot stopped the write.");
       };
-      const iterator = given[Symbol.iterator]();
       let finished = false;
       try {
         // The rows of a stopped write go first. Thus the new rows have the positions 1 to `count`.
@@ -287,7 +305,7 @@ export function foldSnapshot(db: SqlConnection): FoldSnapshot {
         }
         check();
         // A rename changes only the schema, thus the swap is short for each size of the snapshot.
-        transaction(db, () => {
+        swap(() => {
           checkWriter();
           removeWriter.run();
           db.exec(`ALTER TABLE ${ROWS} RENAME TO ${SWAP}`);
@@ -298,16 +316,20 @@ export function foldSnapshot(db: SqlConnection): FoldSnapshot {
         });
         // The new snapshot is in place. A clear from here on removes it, and the end of the write has nothing to stop.
         // The rows of the next write in chunks of a different writer stay.
-        await emptyNext(
-          size,
-          pause,
-          () => undefined,
-          () => writerId() !== undefined,
-        );
+        try {
+          await emptyNext(
+            size,
+            pause,
+            () => undefined,
+            () => writerId() !== undefined,
+          );
+        } catch {
+          // The write is complete. The next write in chunks removes the old rows that stayed.
+        }
         return count;
       } finally {
-        if (!finished) iterator.return?.();
         if (writing === own) writing = undefined;
+        if (!finished) iterator.return?.();
       }
     },
     clear() {

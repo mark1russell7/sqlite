@@ -14,7 +14,7 @@ export type SqlJsValue = null | number | string | Uint8Array;
 export interface SqlJsStatement {
   bind(values: SqlJsValue[]): unknown;
   step(): boolean;
-  getAsObject(): Record<string, unknown>;
+  getAsObject(parameters?: null, config?: { useBigInt?: boolean }): Record<string, unknown>;
   free(): unknown;
 }
 
@@ -42,12 +42,29 @@ function toSqlJs(value: SqlValue): SqlJsValue {
 }
 
 /**
+ * This function gives the row of a statement. sql.js reads an integer as a double, and a double rounds an integer above
+ * 2^53. Thus the function reads a row with a large number again with `bigint` values, and throws for such an integer. A
+ * large number of a `REAL` value is exact, and stays.
+ */
+function rowOf(statement: SqlJsStatement): Record<string, unknown> {
+  const row = statement.getAsObject();
+  if (!Object.values(row).some((value) => Number.isInteger(value) && !Number.isSafeInteger(value))) return row;
+  for (const [column, value] of Object.entries(statement.getAsObject(null, { useBigInt: true }))) {
+    if (typeof value === "bigint" && !Number.isSafeInteger(Number(value))) {
+      throw new RangeError(`The column ${column} has the integer ${String(value)}. sql.js cannot give it with no loss, so read it as text with CAST.`);
+    }
+  }
+  return row;
+}
+
+/**
  * This function gives a `SqlConnection` over a database of sql.js (SQLite in WebAssembly, with the database in memory).
  *
  * Each call compiles its statement, steps it to the end or to the first row for `get`, and frees it. So `iterate`
  * gives an array. An `export()` of sql.js frees each statement of the database, and the connection keeps none. So a
  * statement from `prepare` operates after a save. `prepare` compiles the SQL text one time, so a bad text throws there.
- * The driver sql.js gives each integer as a JavaScript number, and a `bigint` parameter must be a safe integer.
+ * The driver sql.js gives each integer as a JavaScript number, so a read of an integer that is not a safe integer throws. A
+ * `bigint` parameter must be a safe integer too.
  *
  * sql.js has no call for the state of the transaction. Thus `isTransaction` starts a `BEGIN`: SQLite refuses it in a
  * transaction, and else a `ROLLBACK` ends it at once. The check changes nothing.
@@ -61,7 +78,7 @@ export function sqlJsConnection(db: SqlJsDatabase): SqlJsConnection {
     try {
       if (parameters.length > 0) statement.bind(parameters.map(toSqlJs));
       const result: Record<string, unknown>[] = [];
-      while ((!first || result.length === 0) && statement.step()) result.push(statement.getAsObject());
+      while ((!first || result.length === 0) && statement.step()) result.push(rowOf(statement));
       return result;
     } finally {
       statement.free();

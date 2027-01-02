@@ -11,7 +11,7 @@ import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-ho
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "./database.ts";
-import { sqliteTrace } from "./otel.ts";
+import { sqliteTrace, STATEMENT_DURATION } from "./otel.ts";
 import { transaction } from "./transaction.ts";
 
 const capture = captureTelemetry();
@@ -169,6 +169,37 @@ describe("sqliteTrace", () => {
     const spans = await capture.spans();
     expect(parentOf(byName(spans, "SELECT")[0])).toBe(byName(spans, "request")[0]?.spanContext().spanId);
     expect(asked).toBe(1);
+  });
+
+  it("adds the time of each statement and each transaction to the histogram with durations, also with no active span", async () => {
+    const db = openDatabase(":memory:", { trace: sqliteTrace({ tracer, namespace: "store", durations: true, meterProvider: capture.meterProvider }) });
+    db.exec("CREATE TABLE t (x INTEGER PRIMARY KEY)");
+    transaction(db, () => db.prepare("INSERT INTO t VALUES (1)").run());
+    expect(() => db.prepare("INSERT INTO t VALUES (1)").run()).toThrow("UNIQUE");
+    expect([...db.prepare("SELECT x FROM t").iterate()]).toHaveLength(1);
+    db.close();
+    expect(await capture.spans()).toEqual([]);
+    const points = (await capture.metricPoints()).filter(({ name }) => name === STATEMENT_DURATION);
+    const seen = points.map(({ attributes, value }) => [attributes["db.operation.name"], attributes["db.collection.name"], attributes["error.type"], attributes["sqlite.transaction.kind"], (value as { count: number }).count]);
+    expect(seen).toEqual(
+      expect.arrayContaining([
+        ["CREATE TABLE", "t", undefined, undefined, 1],
+        // The transaction and its BEGIN statement are two series
+        ["BEGIN IMMEDIATE", undefined, undefined, "write", 1],
+        ["BEGIN IMMEDIATE", undefined, undefined, undefined, 1],
+        ["INSERT", "t", undefined, undefined, 1],
+        ["INSERT", "t", "constraint", undefined, 1],
+        ["SELECT", "t", undefined, undefined, 1],
+      ]),
+    );
+    expect(points.every(({ attributes }) => attributes["db.namespace"] === "store")).toBe(true);
+  });
+
+  it("makes no histogram with no durations option", async () => {
+    const db = openDatabase(":memory:", { trace: sqliteTrace({ tracer, meterProvider: capture.meterProvider }) });
+    db.exec("CREATE TABLE t (x)");
+    db.close();
+    expect((await capture.metricPoints()).filter(({ name }) => name === STATEMENT_DURATION)).toEqual([]);
   });
 
   it("makes no span with no SDK, and the statements still give their rows", () => {

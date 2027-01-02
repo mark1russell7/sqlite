@@ -383,3 +383,29 @@ export function verdictLine(gate: NotSlowerVerdict, title: string, ratio: string
     { title, enforced: true, reason: `the ratio ${ratio}: ${texts.join("; ")}` },
   );
 }
+
+/**
+ * This function gives a sentence for each record of the plan that the lines do not have. The plan is `MIN_TRACE_JOBS` jobs,
+ * and each job gives a pair and its A/A pair for each case. With `sdk`, each job also gives them for each step of `SDK_STEPS`.
+ *
+ * A verdict reads only the records that it gets. Thus a job that stopped, or a case that no child gave, is no pass.
+ */
+export function missingRecords(lines: readonly unknown[], sdk: boolean): string[] {
+  const jobs = traceJobs(lines);
+  const missing: string[] = [];
+  if (jobs.length < MIN_TRACE_JOBS) missing.push(`The records have ${jobs.length} jobs of ${MIN_TRACE_JOBS}.`);
+  const sdkLines = lines.filter(isSdkRecordLine);
+  for (const { job, candidate, aa } of jobs) {
+    for (const name of TRACE_CASES) {
+      if (!candidate.some((time) => time.case === name) || !aa.some((time) => time.case === name)) missing.push(`The job ${job} has no pair of the case ${name}.`);
+    }
+    if (!sdk) continue;
+    for (const { from, to, cases } of SDK_STEPS) {
+      for (const name of cases) {
+        const own = sdkLines.filter((line) => line.job === job && line.from === from && line.to === to && line.case === name);
+        if (!own.some((line) => line.pair === "trace") || !own.some((line) => line.pair === "aa")) missing.push(`The job ${job} has no pair of the case ${name} for the step ${from} to ${to}.`);
+      }
+    }
+  }
+  return missing;
+}

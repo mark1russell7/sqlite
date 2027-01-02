@@ -7,9 +7,10 @@
  *
  * @packageDocumentation
  */
+import { errorMessage } from "@mark1russell7/text";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { FullRow } from "./event-log.ts";
-import { messageOf, sqliteFault } from "./faults.ts";
+import { sqliteFault } from "./faults.ts";
 
 /** A list of positions as ranges: the first and the last position of each range, in order, with a gap between two ranges. */
 type Ranges = [from: number, to: number][];
@@ -93,7 +94,7 @@ function indexedPositions(db: DatabaseSync, table: string): Ranges | { readonly 
   for (const index of [`${table}_type`, `sqlite_autoindex_${table}_1`]) {
     try {
       const sql = `SELECT min(seq) AS low, max(seq) AS high
-        FROM (SELECT seq, dense_rank() OVER (ORDER BY seq) AS n FROM ${table} INDEXED BY "${index}" WHERE seq BETWEEN 1 AND ${String(Number.MAX_SAFE_INTEGER)})
+        FROM (SELECT seq, dense_rank() OVER (ORDER BY seq) AS n FROM "${table}" INDEXED BY "${index}" WHERE seq BETWEEN 1 AND ${String(Number.MAX_SAFE_INTEGER)})
         GROUP BY seq - n ORDER BY low`;
       return (db.prepare(sql).all() as { low: number; high: number }[]).map(({ low, high }) => [low, high]);
     } catch (error) {
@@ -116,20 +117,20 @@ function indexedPositions(db: DatabaseSync, table: string): Ranges | { readonly 
 export function readBrokenLog(db: DatabaseSync, table: string, redacted: string, take: (row: FullRow) => void, problems: string[]): BrokenRead {
   const index = indexedPositions(db, table);
   const known = Array.isArray(index) ? index : undefined;
-  if (known === undefined) problems.push(`No index of the log is readable, so the count of the lost events is not certain: ${messageOf((index as { error: unknown }).error)}`);
+  if (known === undefined) problems.push(`No index of the log is readable, so the count of the lost events is not certain: ${errorMessage((index as { error: unknown }).error)}`);
   const position = `CASE WHEN rowid BETWEEN 1 AND ${String(Number.MAX_SAFE_INTEGER)} THEN rowid END AS position`;
   const columns = `${position}, id, at, type, body, ${redacted}`;
   let whole: StatementSync;
   let rest: StatementSync;
   let first: StatementSync;
   try {
-    whole = db.prepare(`SELECT ${columns} FROM ${table} NOT INDEXED ORDER BY rowid`);
-    rest = db.prepare(`SELECT ${columns} FROM ${table} NOT INDEXED WHERE rowid >= ? ORDER BY rowid`);
-    first = db.prepare(`SELECT ${position} FROM ${table} NOT INDEXED WHERE rowid >= ? ORDER BY rowid LIMIT 1`);
+    whole = db.prepare(`SELECT ${columns} FROM "${table}" NOT INDEXED ORDER BY rowid`);
+    rest = db.prepare(`SELECT ${columns} FROM "${table}" NOT INDEXED WHERE rowid >= ? ORDER BY rowid`);
+    first = db.prepare(`SELECT ${position} FROM "${table}" NOT INDEXED WHERE rowid >= ? ORDER BY rowid LIMIT 1`);
   } catch (error) {
     // A wrong bit in the schema can change the name of a column. A missing table can be a wrong option, thus it is an error.
-    if (!isBrokenFile(error) && !messageOf(error).startsWith("no such column")) throw error;
-    problems.push(`The table is not readable: ${messageOf(error)}`);
+    if (!isBrokenFile(error) && !errorMessage(error).startsWith("no such column")) throw error;
+    problems.push(`The table is not readable: ${errorMessage(error)}`);
     return { lost: sizeOf(known ?? []), uncertain: known === undefined };
   }
 
@@ -220,7 +221,7 @@ export function readBrokenLog(db: DatabaseSync, table: string, redacted: string,
   /** The positions with no readable row, for a log with no readable index. */
   const unread: Ranges = [];
   let fault = readFrom(undefined);
-  if (fault !== undefined) problems.push(`The read in order stopped after the position ${String(previous)}: ${messageOf(fault.fault)}`);
+  if (fault !== undefined) problems.push(`The read in order stopped after the position ${String(previous)}: ${errorMessage(fault.fault)}`);
   for (let tried = 0; fault !== undefined; ) {
     const begin = Math.max(tried, previous) + 1;
     const next = readableFrom(begin);

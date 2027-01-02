@@ -4,12 +4,14 @@
  * writes after a stop, and the lock files that a stop leaves.
  */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { MongoClient } from "mongodb";
 import { checkIntegrity, checkpoint, openDatabase, openEventLog, snapshot } from "../src/index.ts";
+import { breakerOf, freeLock, takeLock } from "./lock.ts";
 import { type Arm, type BackupFacts, buildEvent, type ChangeEvent, parseChangeEvent, recordPath } from "./shared.ts";
+import { ended } from "./stops.ts";
 
 /** The places of one arm at one rung. */
 export interface Place {
@@ -34,7 +36,7 @@ export interface Writer {
 export interface ArmOps {
   /** This function writes the log of `events` events, and gives the version of the store. */
   build(): Promise<string>;
-  /** This function gives the count of events of each key, in the order of the keys. The child `arm.ts` times each call. */
+  /** This function gives the count of events of one key. The child `arm.ts` times each call. */
   history(key: string): Promise<number>;
   backup(): Promise<BackupFacts>;
   /** This function gives the count of the ids that the store does not have. */
@@ -60,11 +62,6 @@ export function folderBytes(path: string): number {
   return bytes;
 }
 
-/** This function stops the thread for `ms` milliseconds, with no process start and no busy loop. */
-function pause(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // git: a commit queue that pushes each write, with a bare repository in the same folder as the remote
 // ---------------------------------------------------------------------------------------------------------------------
@@ -76,6 +73,9 @@ const GIT_PERSON = {
   GIT_COMMITTER_NAME: "Bench",
   GIT_COMMITTER_EMAIL: "bench@example.invalid",
 };
+
+/** The parts that git syncs to the disk in the clone and in the remote: each object, pack, index and reference. */
+const GIT_FSYNC = "all";
 
 /** The result of one git command. */
 interface GitOut {
@@ -116,48 +116,12 @@ function gitPlaces(dir: string): {
   };
 }
 
-/**
- * This function takes the push lock of the arm `git`, as the commit queue of the site has one. The lock is a folder with
- * the process id of its holder. A waiter takes the lock of a holder that does not run.
- */
-function takeLock(lock: string, timeoutMs = 300_000): void {
-  const end = Date.now() + timeoutMs;
-  for (;;) {
-    try {
-      mkdirSync(lock);
-      writeFileSync(join(lock, "pid"), String(process.pid));
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    let holder = Number.NaN;
-    try {
-      holder = Number(readFileSync(join(lock, "pid"), "utf8"));
-    } catch {
-      // The holder removes its lock at the same time
-    }
-    if (Number.isInteger(holder) && holder > 0 && !alive(holder)) rmSync(lock, { recursive: true, force: true });
-    if (Date.now() > end) throw new Error(`The push lock ${lock} stayed taken for ${String(timeoutMs)} ms.`);
-    pause(2);
-  }
-}
-
-/** This function tells if a process runs. */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/** The count of tries of a push that origin refuses, as the commit queue of the site has. */
+/** The count of tries of a push that origin refuses. */
 const PUSH_TRIES = 3;
 
 /**
- * The writer of the arm `git`. Each write does the steps of `commitSteps` of the site: `rev-parse`, `read-tree` and
- * `add` on a temporary index, `write-tree`, `commit-tree`, `push`, `update-ref` and `reset`. A refused push gets a
+ * The writer of the arm `git`. Each write does the steps of a commit queue: `rev-parse`, `read-tree` and `add` on a
+ * temporary index, `write-tree`, `commit-tree`, `push`, `update-ref` and `reset`. A refused push gets a
  * `fetch` and a new commit on the commit of origin.
  */
 function gitWriter(place: Place): Writer {
@@ -211,7 +175,7 @@ function gitWriter(place: Place): Writer {
         if (!git(["update-ref", "-m", `bench: ${event.id}`, "refs/heads/main", next]).ok) throw new Error("git update-ref failed");
         must(["--literal-pathspecs", "reset", "-q", next, "--", path]);
       } finally {
-        rmSync(lock, { recursive: true, force: true });
+        freeLock(lock);
       }
     },
     starts: () => starts,
@@ -262,7 +226,9 @@ async function buildGit(place: Place): Promise<string> {
   if (code !== 0) throw new Error(`git fast-import failed with the code ${String(code)}: ${errors.slice(0, 400)}`);
   mustGit(place.dir, ["clone", "-q", remote, work]);
   mustGit(work, ["config", "core.autocrlf", "false"]);
-  return mustGit(place.dir, ["--version"]).trim();
+  // The default of git on Linux does not sync a reference, and each other arm keeps an acknowledged write after a power cut
+  for (const repository of [remote, work]) mustGit(repository, ["config", "core.fsync", GIT_FSYNC]);
+  return `${mustGit(place.dir, ["--version"]).trim()}, core.fsync ${GIT_FSYNC}`;
 }
 
 /** The lock files of git that a stop can leave. */
@@ -275,6 +241,7 @@ function gitLocks(place: Place): string[] {
     join(work, ".git", "packed-refs.lock"),
     join(remote, "refs", "heads", "main.lock"),
     join(remote, "packed-refs.lock"),
+    breakerOf(lock),
   ];
   const found = candidates.filter((path) => existsSync(path)).map((path) => path.slice(place.dir.length + 1).replaceAll("\\", "/"));
   // The push lock of a holder that does not run is no block: the next writer takes it.
@@ -476,38 +443,23 @@ export async function startMongo(bin: string, dbPath: string, port: number): Pro
     ["--dbpath", dbPath, "--port", String(port), "--bind_ip", "127.0.0.1", "--replSet", "rs0", "--logpath", logPath],
     { stdio: "ignore", windowsHide: true },
   );
-  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  let startError: Error | undefined;
+  const exited = new Promise<void>((resolve) => {
+    child.once("exit", () => resolve());
+    child.once("error", (error) => {
+      startError = error;
+      resolve();
+    });
+  });
   const uri = `mongodb://127.0.0.1:${String(port)}/?directConnection=true`;
-  const end = Date.now() + 120_000;
-  let version = "";
-  for (;;) {
-    if (child.exitCode !== null) throw new Error(`mongod stopped at its start with the code ${String(child.exitCode)}. Its log: ${logPath}`);
-    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 2000 });
-    try {
-      await client.connect();
-      const admin = client.db("admin");
-      version = String((await admin.command({ buildInfo: 1 }))["version"]);
-      const hello = await admin.command({ hello: 1 });
-      if (hello["isWritablePrimary"] === true) break;
-      if (hello["setName"] === undefined) {
-        try {
-          await admin.command({
-            replSetInitiate: {
-              _id: "rs0",
-              members: [{ _id: 0, host: `127.0.0.1:${String(port)}` }],
-            },
-          });
-        } catch (error) {
-          if (!/already initialized/i.test(String(error))) throw error;
-        }
-      }
-    } catch (error) {
-      if (Date.now() > end) throw new Error(`mongod did not become the primary in 120 s: ${String(error)}. Its log: ${logPath}`);
-    } finally {
-      await client.close();
-    }
-    if (Date.now() > end) throw new Error(`mongod did not become the primary in 120 s. Its log: ${logPath}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+  let version: string;
+  try {
+    version = await untilPrimary();
+  } catch (error) {
+    // A server that does not start well stays on no port
+    child.kill("SIGKILL");
+    await exited;
+    throw error;
   }
   return {
     uri,
@@ -531,6 +483,41 @@ export async function startMongo(bin: string, dbPath: string, port: number): Pro
       clearTimeout(timer);
     },
   };
+  /** This function waits until the server is the primary, and gives its version. */
+  async function untilPrimary(): Promise<string> {
+    const end = Date.now() + 120_000;
+    for (;;) {
+      if (startError !== undefined) throw startError;
+      if (ended(child)) throw new Error(`mongod stopped at its start with ${child.signalCode ?? `the code ${String(child.exitCode)}`}. Its log: ${logPath}`);
+      const client = new MongoClient(uri, { serverSelectionTimeoutMS: 2000 });
+      try {
+        await client.connect();
+        const admin = client.db("admin");
+        const build = await admin.command({ buildInfo: 1 });
+        const hello = await admin.command({ hello: 1 });
+        if (hello["isWritablePrimary"] === true) return String(build["version"]);
+        if (hello["setName"] === undefined) {
+          try {
+            await admin.command({
+              replSetInitiate: {
+                _id: "rs0",
+                members: [{ _id: 0, host: `127.0.0.1:${String(port)}` }],
+              },
+            });
+          } catch (error) {
+            if (!/already initialized/i.test(String(error))) throw error;
+          }
+        }
+      } catch (error) {
+        if (Date.now() > end) throw new Error(`mongod did not become the primary in 120 s: ${String(error)}. Its log: ${logPath}`);
+      } finally {
+        await client.close();
+      }
+      if (Date.now() > end) throw new Error(`mongod did not become the primary in 120 s. Its log: ${logPath}`);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+
 }
 
 function mongoWriter(place: Place): Writer {

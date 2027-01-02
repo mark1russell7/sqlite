@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { isSqliteWarning, quietSqliteWarning, SQLITE_WARNING, type WarningTarget } from "./warning.ts";
+import { WARNING_FILTER } from "./warning-source.ts";
 
 const NODE_TEXT = "SQLite is an experimental feature and might change at any time";
 
@@ -20,6 +21,31 @@ describe("isSqliteWarning", () => {
     expect(isSqliteWarning(NODE_TEXT, "DeprecationWarning")).toBe(false);
     expect(isSqliteWarning(NODE_TEXT)).toBe(false);
     expect(isSqliteWarning(new Error(NODE_TEXT))).toBe(false);
+  });
+});
+
+describe("the filter of the script of a worker", () => {
+  it("drops and keeps the same warnings as isSqliteWarning", () => {
+    const passed: unknown[][] = [];
+    const fake = { emitWarning: (...values: unknown[]): void => void passed.push(values) };
+    new Function("process", WARNING_FILTER)(fake);
+    const text = "SQLite is an experimental feature and might change at any time";
+    const named = Object.assign(new Error(text), { name: "ExperimentalWarning" });
+    const cases: [string | Error, ...unknown[]][] = [
+      [text, "ExperimentalWarning"],
+      [text, { type: "ExperimentalWarning" }],
+      [named],
+      [named, {}],
+      [new Error(text)],
+      [text],
+      [text, "DeprecationWarning"],
+      ["A different feature", "ExperimentalWarning"],
+    ];
+    for (const values of cases) {
+      passed.length = 0;
+      fake.emitWarning(...values);
+      expect(passed.length, JSON.stringify(values)).toBe(isSqliteWarning(...values) ? 0 : 1);
+    }
   });
 });
 

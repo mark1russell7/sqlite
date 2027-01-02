@@ -188,6 +188,17 @@
   - With the automatic checkpoint of a snapshot file off, a write in chunks does no checkpoint after each transaction. The option `checkpoint: true` keeps them.
   - `FoldSnapshotFile` has new members. Code that makes its own object of the interface type also makes them. Thus the version is a MINOR change before 1.0.0.
 
+## 0.7.4
+
+- The child of a background check stops itself when its parent is gone. On Linux, a stop of the parent by a signal left the child, and the child continued its read of the whole file.
+- The change is a repair with no change of the API. Thus the version is a PATCH change before 1.0.0.
+
+## 0.7.3
+
+- The new option `isolation: "process"` of `checkIntegrityInBackground` starts the check in a child process. An abort stops the child at once, and the system frees its read locks. The default stays `thread`.
+- The new option `priority` gives the nice value of the child. The default is 19, the lowest priority.
+- The change adds options with a default that keeps the old behavior. Thus the version is a PATCH change before 1.0.0.
+
 ## 0.7.2
 
 An automated dependency update changes the shipped files, so this PATCH ships them.
@@ -503,7 +514,7 @@ Runtime dependencies: none.
 
 ## 0.1.0
 
-The first version. The code of the event log comes from the app pairrank (`packages/store/src/log.ts`).
+The first version. The code of the event log comes from an app.
 
 - `openDatabase` opens a connection with WAL, the pragma `synchronous` and a busy timeout.
 - `migrate` and `userVersion` do the steps of a schema by `user_version`.

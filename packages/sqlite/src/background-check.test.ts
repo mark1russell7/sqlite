@@ -9,7 +9,6 @@ import { checkIntegrityInBackground, checkIntegrityInBackgroundWith, checkIntegr
 import type { LogRecord } from "./event-log.ts";
 import { openEventLog } from "./event-log-file.ts";
 import { checkIntegrity } from "./recovery.ts";
-import { SQLITE_WARNING } from "./warning.ts";
 
 let folder: string;
 let file: string;
@@ -132,7 +131,7 @@ describe("checkIntegrityInBackground", () => {
 
   it("has a script with no await, because an abort at the end of such a module can stop the process on Node.js 22.13", () => {
     // The worker and the child have the same body
-    const script = childCommand({ path: file, sql: "PRAGMA quick_check", busyTimeoutMs: 1, warning: SQLITE_WARNING }, 0).args.at(-1);
+    const script = childCommand({ path: file, sql: "PRAGMA quick_check", busyTimeoutMs: 1 }, 0).args.at(-1);
     expect(script).toContain('process.getBuiltinModule("node:sqlite")');
     expect(script).not.toMatch(/\bawait\b/);
   });
@@ -199,6 +198,21 @@ describe("checkIntegrityInBackground in a child process", () => {
     expect(child?.killed).toBe(true);
   });
 
+  it("passes a good file when a preload of the caller writes to the standard output", async () => {
+    writeLog(file);
+    const preload = `${file}.preload.cjs`;
+    writeFileSync(preload, "process.stdout.write('the agent started');");
+    const earlier = process.env["NODE_OPTIONS"];
+    process.env["NODE_OPTIONS"] = `--require ${JSON.stringify(preload)}`;
+    try {
+      expect(await checkIntegrityInBackground(file, { isolation: "process" })).toEqual({ ok: true, problems: [] });
+      expect(childCommand({ path: file, sql: "", busyTimeoutMs: 1 }, 0).env).not.toHaveProperty("NODE_OPTIONS");
+    } finally {
+      if (earlier === undefined) delete process.env["NODE_OPTIONS"];
+      else process.env["NODE_OPTIONS"] = earlier;
+    }
+  });
+
   it("starts no child when the signal is aborted before the call", async () => {
     writeLog(file);
     const controller = new AbortController();
@@ -226,7 +240,7 @@ describe("the child of a check after the end of its parent", () => {
     const db = new DatabaseSync(file);
     db.exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (x); BEGIN EXCLUSIVE; INSERT INTO t VALUES (1);");
     try {
-      const command = childCommand({ path: file, sql: "PRAGMA quick_check", busyTimeoutMs: 60_000, warning: SQLITE_WARNING }, 0);
+      const command = childCommand({ path: file, sql: "PRAGMA quick_check", busyTimeoutMs: 60_000 }, 0);
       // The parent starts the child with the parent watch of its own id, writes the id of the child and ends.
       const parentScript = [
         'const { spawn } = require("node:child_process");',

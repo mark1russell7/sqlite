@@ -21,12 +21,14 @@ import {
   trace,
   type Attributes,
   type Context,
+  type Histogram,
   type MeterProvider,
   type Span,
   type Tracer,
 } from "@opentelemetry/api";
 import type { CheckpointOutcome, CheckpointRequestKind, CheckpointTelemetry, LogStartOutcome } from "./checkpoint-worker.ts";
 import { sqliteFault, systemCode } from "./faults.ts";
+import type { FileOperation, FileOutcome, FileTelemetry } from "./file-facts.ts";
 import type { DatabaseFacts, FileCopy, FolderOperation, FolderTelemetry } from "./folder-facts.ts";
 import type { OperationFacts, OperationSpan, SqlTrace, StatementFacts, StatementSpan, TransactionFacts } from "./trace.ts";
 
@@ -43,6 +45,13 @@ export interface SqliteTraceOptions {
    * attribute. Do not give a path with a home folder or a user name: each span holds the name.
    */
   readonly namespace?: string | undefined;
+  /**
+   * This value turns on the histogram `STATEMENT_DURATION`: the time of each statement and each transaction. The default is
+   * `false`, because the metric costs time at each statement, also with no active span.
+   */
+  readonly durations?: boolean | undefined;
+  /** This value is the meter provider of the histogram. The default is the global meter provider. */
+  readonly meterProvider?: MeterProvider | undefined;
   /**
    * This value is the logger provider of the log record of each prune and each redaction. The default is the global
    * logger provider of the API. A library leaves it out.
@@ -174,7 +183,12 @@ function inOperation<T>(tracer: Tracer, log: Diagnostics, namespace: string | un
  *   attributes. The level is INFO for a result. For an error, the level is ERROR, with the error record. With no
  *   logger provider, the record goes nowhere.
  *
- * @param options - The tracer, the name of the database and the logger provider.
+ * - With the option `durations`, each statement and each transaction adds its time in seconds to the histogram
+ *   `STATEMENT_DURATION`, also with no active span. Its attributes are `db.system.name`, `db.namespace`,
+ *   `db.operation.name`, `db.collection.name` and, for an error, `error.type`. The time of `iterate` goes to its last row.
+ *   The time of a transaction also has `sqlite.transaction.kind`, so its BEGIN statement is a different series.
+ *
+ * @param options - The tracer, the name of the database, the metric and its provider, and the logger provider.
  */
 export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
   const tracer = options.tracer ?? trace.getTracer(SQLITE_TRACER);
@@ -183,53 +197,90 @@ export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
     throw new RangeError(`The namespace is a name that is not empty, not ${JSON.stringify(namespace)}.`);
   }
   const log = diagnostics(SQLITE_TRACER, options.loggerProvider === undefined ? {} : { provider: options.loggerProvider });
+  const duration = options.durations === true ? histogram(options, STATEMENT_DURATION, "The time of one statement or one transaction of SQLite.") : undefined;
   return {
     operation<T>(facts: OperationFacts, work: (span: OperationSpan) => T): T {
       return inOperation(tracer, log, namespace, facts, work);
     },
-    live: tracer instanceof ProxyTracer ? sdkRegistered : always,
+    live: duration === undefined && tracer instanceof ProxyTracer ? sdkRegistered : always,
     statement(facts: () => StatementFacts): StatementSpan | undefined {
       const parent = context.active();
-      if (!records(parent)) return undefined;
+      const traced = records(parent);
+      if (!traced && duration === undefined) return undefined;
       const known = facts();
-      const span = tracer.startSpan(known.summary === "" ? "sqlite" : known.summary, { kind: SpanKind.CLIENT, attributes: statementAttributes(known, namespace) }, parent);
+      const span = traced ? tracer.startSpan(known.summary === "" ? "sqlite" : known.summary, { kind: SpanKind.CLIENT, attributes: statementAttributes(known, namespace) }, parent) : undefined;
+      const from = duration === undefined ? 0 : performance.now();
       return {
         end(error?: unknown): void {
+          // The context of the span gives the exemplar of the metric its trace
+          duration?.().record((performance.now() - from) / 1000, durationAttributes(known, namespace, error), span === undefined ? parent : trace.setSpan(parent, span));
+          if (span === undefined) return;
           if (error !== undefined) fail(span, error);
           span.end();
         },
       };
     },
     transaction<T>(facts: TransactionFacts, work: () => T): T {
-      const parent = context.active();
-      if (!records(parent)) return work();
-      const span = tracer.startSpan(
-        facts.kind === "savepoint" ? "SAVEPOINT" : `${facts.kind} transaction`,
-        {
-          kind: SpanKind.CLIENT,
-          attributes: {
-            "db.system.name": "sqlite",
-            ...(namespace === undefined ? {} : { "db.namespace": namespace }),
-            "db.operation.name": BEGINS[facts.kind],
-            "sqlite.transaction.kind": facts.kind,
-            "sqlite.transaction.commit": facts.commit,
-          },
-        },
-        parent,
-      );
-      let result: T;
-      try {
-        result = context.with(trace.setSpan(parent, span), work);
-      } catch (error) {
-        fail(span, error);
-        span.end();
-        throw error;
-      }
-      span.end();
-      return result;
+      if (duration === undefined) return transactionSpan(facts, work, () => undefined);
+      const from = performance.now();
+      return transactionSpan(facts, work, (error) => duration().record((performance.now() - from) / 1000, { ...durationAttributes({ operation: BEGINS[facts.kind], collection: undefined }, namespace, error), "sqlite.transaction.kind": facts.kind }));
     },
   };
+
+  /** This function does the work in the span of a transaction. `end` gets the error of the work, or `undefined`, in the context of the span. */
+  function transactionSpan<T>(facts: TransactionFacts, work: () => T, end: (error?: unknown) => void): T {
+    const parent = context.active();
+    const both = (): T => {
+      let result: T;
+      try {
+        result = work();
+      } catch (error) {
+        end(error);
+        throw error;
+      }
+      end();
+      return result;
+    };
+    if (!records(parent)) return both();
+    const span = tracer.startSpan(
+      facts.kind === "savepoint" ? "SAVEPOINT" : `${facts.kind} transaction`,
+      {
+        kind: SpanKind.CLIENT,
+        attributes: {
+          "db.system.name": "sqlite",
+          ...(namespace === undefined ? {} : { "db.namespace": namespace }),
+          "db.operation.name": BEGINS[facts.kind],
+          "sqlite.transaction.kind": facts.kind,
+          "sqlite.transaction.commit": facts.commit,
+        },
+      },
+      parent,
+    );
+    let result: T;
+    try {
+      result = context.with(trace.setSpan(parent, span), both);
+    } catch (error) {
+      fail(span, error);
+      span.end();
+      throw error;
+    }
+    span.end();
+    return result;
+  }
 }
+
+/** This function gives the attributes of the time of a statement or a transaction. Each value is from a small set. */
+function durationAttributes(facts: Pick<StatementFacts, "operation" | "collection">, namespace: string | undefined, error: unknown): Attributes {
+  const attributes: Attributes = { "db.system.name": "sqlite" };
+  if (namespace !== undefined) attributes["db.namespace"] = namespace;
+  if (facts.operation !== "") attributes["db.operation.name"] = facts.operation;
+  if (facts.collection !== undefined) attributes["db.collection.name"] = facts.collection;
+  if (error !== undefined) attributes["error.type"] = errorType(error);
+  return attributes;
+}
+
+/** The name of the histogram of the time of each statement and each transaction, in seconds. The database conventions give the name. */
+export const STATEMENT_DURATION = "db.client.operation.duration";
 
 /**
  * The limits of the buckets of each duration histogram, in seconds. The first nine are the limits of the database
@@ -237,6 +288,23 @@ export function sqliteTrace(options: SqliteTraceOptions = {}): SqlTrace {
  * they put each time below 5 seconds into one bucket.
  */
 const DURATION_BUCKETS = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 60, 300];
+
+/**
+ * This function gives a function that gives a duration histogram. The global meter provider of the API has no proxy, so a
+ * histogram from before the start of the SDK loses each value. Thus the function makes the histogram at its first use,
+ * and again when the global provider changes.
+ */
+function histogram(options: { readonly meterProvider?: MeterProvider | undefined }, name: string, description: string): () => Histogram {
+  let made: { readonly provider: MeterProvider; readonly histogram: Histogram } | undefined;
+  return () => {
+    const provider = options.meterProvider ?? metrics.getMeterProvider();
+    if (made?.provider !== provider) {
+      const histogram = provider.getMeter(SQLITE_TRACER).createHistogram(name, { unit: "s", description, advice: { explicitBucketBoundaries: DURATION_BUCKETS } });
+      made = { provider, histogram };
+    }
+    return made.histogram;
+  };
+}
 
 /** The name of the histogram of the time of each request to the worker of checkpoints, in seconds. */
 export const CHECKPOINT_REQUEST_DURATION = "sqlite.checkpoint.request.duration";
@@ -269,6 +337,8 @@ export interface CheckpointTelemetryOptions {
  * - Each file of a round or a log start gets a child span, for example `checkpoint round file`. Its times are the times
  *   of the thread of the worker. The attribute `sqlite.checkpoint.outcome` is the kind of the outcome. No attribute
  *   holds a path or the name of a file.
+ * - A different connection can stop a copy before its end. Such a file has `sqlite.checkpoint.partial` as true, and the
+ *   span of the round has the count of these files as `sqlite.checkpoint.partials`.
  * - A request fails when the worker rejects it or when an outcome is a fault. The span then has the status ERROR, and
  *   `error.type` is the kind of the fault of SQLite, for example `io`. With more than one fault, it is the first kind.
  * - Each request adds its time in seconds to the histogram `CHECKPOINT_REQUEST_DURATION`, with `db.system.name`,
@@ -280,12 +350,7 @@ export interface CheckpointTelemetryOptions {
  */
 export function checkpointTelemetry(options: CheckpointTelemetryOptions = {}): CheckpointTelemetry {
   const tracer = options.tracer ?? trace.getTracer(SQLITE_TRACER);
-  const meter = (options.meterProvider ?? metrics.getMeterProvider()).getMeter(SQLITE_TRACER);
-  const duration = meter.createHistogram(CHECKPOINT_REQUEST_DURATION, {
-    unit: "s",
-    description: "The time of one request to the worker of checkpoints.",
-    advice: { explicitBucketBoundaries: DURATION_BUCKETS },
-  });
+  const duration = histogram(options, CHECKPOINT_REQUEST_DURATION, "The time of one request to the worker of checkpoints.");
   const log = diagnostics(SQLITE_TRACER, options.loggerProvider === undefined ? {} : { provider: options.loggerProvider });
   return {
     request(kind: CheckpointRequestKind) {
@@ -303,16 +368,18 @@ export function checkpointTelemetry(options: CheckpointTelemetryOptions = {}): C
           const facts: Record<string, string | number | boolean> = { ...base };
           if (kind !== "pause") facts["sqlite.checkpoint.files"] = outcomes.length;
           for (const outcome of OUTCOME_KINDS[kind]) facts[`sqlite.checkpoint.${outcome}`] = outcomes.filter((one) => one.kind === outcome).length;
-          span.setAttributes(facts);
+          if (kind === "round") facts["sqlite.checkpoint.partials"] = outcomes.filter((one) => one.kind === "copied" && one.busy).length;
           const own = trace.setSpan(parent, span);
+          span.setAttributes(facts);
           for (const outcome of outcomes) fileSpan(tracer, own, name, base, outcome);
           const cause = error ?? outcomes.map(outcomeError).find((one) => one !== undefined);
           context.with(own, () => {
+            // In the context of the span, an exemplar of the metric has the id of the trace
+            duration().record(seconds, cause === undefined ? base : { ...base, "error.type": errorType(cause) });
             if (cause === undefined) return log.info(name, facts);
             fail(span, cause);
             log.error(`The request ${name} failed.`, cause, facts);
           });
-          duration.record(seconds, cause === undefined ? base : { ...base, "error.type": errorType(cause) });
           span.end();
         },
       };
@@ -334,6 +401,7 @@ function outcomeError(outcome: CheckpointOutcome | LogStartOutcome): Error | und
 function fileSpan(tracer: Tracer, parent: Context, name: string, base: Attributes, outcome: CheckpointOutcome | LogStartOutcome): void {
   if (outcome.at === undefined) return;
   const attributes: Attributes = { ...base, "sqlite.checkpoint.outcome": outcome.kind };
+  if ("busy" in outcome) attributes["sqlite.checkpoint.partial"] = outcome.busy;
   if ("log" in outcome) attributes["sqlite.checkpoint.log_pages"] = outcome.log;
   if ("checkpointed" in outcome) attributes["sqlite.checkpoint.checkpointed_pages"] = outcome.checkpointed;
   const span = tracer.startSpan(`${name} file`, { kind: SpanKind.INTERNAL, attributes, startTime: outcome.at }, parent);
@@ -395,17 +463,8 @@ function problemType(facts: DatabaseFacts & Partial<Pick<FileCopy, "code">>): st
  */
 export function folderTelemetry(options: FolderTelemetryOptions = {}): FolderTelemetry {
   const tracer = options.tracer ?? trace.getTracer(SQLITE_TRACER);
-  const meter = (options.meterProvider ?? metrics.getMeterProvider()).getMeter(SQLITE_TRACER);
-  const duration = meter.createHistogram(FOLDER_DATABASE_DURATION, {
-    unit: "s",
-    description: "The time of the copy or the check of one database of a folder.",
-    advice: { explicitBucketBoundaries: DURATION_BUCKETS },
-  });
-  const fileDuration = meter.createHistogram(FOLDER_FILE_DURATION, {
-    unit: "s",
-    description: "The time of the copy of one file of a folder that is not a database.",
-    advice: { explicitBucketBoundaries: DURATION_BUCKETS },
-  });
+  const duration = histogram(options, FOLDER_DATABASE_DURATION, "The time of the copy or the check of one database of a folder.");
+  const fileDuration = histogram(options, FOLDER_FILE_DURATION, "The time of the copy of one file of a folder that is not a database.");
   const log = diagnostics(SQLITE_TRACER, options.loggerProvider === undefined ? {} : { provider: options.loggerProvider });
 
   /** This function does the work in its span. `read` gives the facts of a result, and `end` gets them in the context of the span. */
@@ -458,7 +517,7 @@ export function folderTelemetry(options: FolderTelemetryOptions = {}): FolderTel
         return { facts: { "sqlite.database.bytes": database.bytes, "sqlite.database.tables": counts.length, "sqlite.database.rows": rows }, problem: problemType(database) };
       };
       return observed(`folder ${operation} database`, base, work, read, ({ problem }) => {
-        duration.record((performance.now() - from) / 1000, problem === undefined ? base : { ...base, "error.type": problem });
+        duration().record((performance.now() - from) / 1000, problem === undefined ? base : { ...base, "error.type": problem });
       });
     },
     file(operation: FolderOperation, work: () => FileCopy): FileCopy {
@@ -466,8 +525,99 @@ export function folderTelemetry(options: FolderTelemetryOptions = {}): FolderTel
       const from = performance.now();
       const read = (file: FileCopy): FolderResult => ({ facts: { "sqlite.file.bytes": file.bytes }, problem: problemType(file) });
       return observed(`folder ${operation} file`, base, work, read, ({ problem }) => {
-        fileDuration.record((performance.now() - from) / 1000, problem === undefined ? base : { ...base, "error.type": problem });
+        fileDuration().record((performance.now() - from) / 1000, problem === undefined ? base : { ...base, "error.type": problem });
       });
+    },
+  };
+}
+
+/**
+ * The name of the histogram of the time of the work on one database file, in seconds. The work is a check, a
+ * quarantine, a salvage, a recovery or a snapshot. Its count is the count of the work by its outcome, for example the count of recoveries.
+ */
+export const FILE_OPERATION_DURATION = "sqlite.file.operation.duration";
+
+/** The options of `fileTelemetry`: the tracer, the meter provider and the logger provider. */
+export type FileTelemetryOptions = CheckpointTelemetryOptions;
+
+/**
+ * This function gives the telemetry of the work on one database file, for the option `telemetry` of these functions:
+ *
+ * - `openCheckedEventLog`
+ * - `checkIntegrity` and `checkIntegrityInBackground`
+ * - `quarantine` and `openOrQuarantine`
+ * - `salvageEventLog`
+ * - `snapshot`
+ *
+ * - The work gets an INTERNAL span, a child of the active span. The name is `file check`, `file quarantine`,
+ *   `file salvage`, `file recovery` or `file snapshot`. The attribute `sqlite.file.outcome` is the end of the work, for
+ *   example `broken`. A salvage and a recovery have the counts `sqlite.salvage.kept` and `sqlite.salvage.lost`.
+ * - Work that found a fault sets the status ERROR, with `error.type`. A recovery always has one: the cause that started it.
+ *   Work that throws does the same.
+ * - The work adds its time in seconds to the histogram `FILE_OPERATION_DURATION`, with `db.system.name`,
+ *   `db.operation.name`, `sqlite.file.outcome` and `error.type`. Thus the count of the histogram for the operation
+ *   `recovery` is the count of recoveries by outcome.
+ * - The work emits one log record in the context of its span. The level is INFO, and ERROR for a fault.
+ * - No span, metric or log record holds a path, the name of a file or the message of a problem.
+ *
+ * @param options - The tracer, the meter provider and the logger provider.
+ */
+export function fileTelemetry(options: FileTelemetryOptions = {}): FileTelemetry {
+  const tracer = options.tracer ?? trace.getTracer(SQLITE_TRACER);
+  const duration = histogram(options, FILE_OPERATION_DURATION, "The time of the work on one database file, for example a recovery.");
+  const log = diagnostics(SQLITE_TRACER, options.loggerProvider === undefined ? {} : { provider: options.loggerProvider });
+
+  /** This function starts the span of the work, and gives its context and the function that ends it. */
+  const start = (operation: FileOperation): { readonly own: Context; end(outcome: FileOutcome | undefined, error?: unknown): void } => {
+    const parent = context.active();
+    const name = `file ${operation}`;
+    const base = { "db.system.name": "sqlite", "db.operation.name": operation };
+    const span = tracer.startSpan(name, { kind: SpanKind.INTERNAL, attributes: base }, parent);
+    const own = trace.setSpan(parent, span);
+    const from = performance.now();
+    return {
+      own,
+      end(outcome: FileOutcome | undefined, error?: unknown): void {
+        const problem = outcome === undefined ? folderErrorType(error) : outcome.problem;
+        const point: Facts = { ...base, ...(outcome === undefined ? {} : { "sqlite.file.outcome": outcome.kind }), ...(problem === undefined ? {} : { "error.type": problem }) };
+        const facts: Facts = { ...point, ...outcome?.facts };
+        span.setAttributes(facts);
+        if (problem !== undefined) span.setStatus({ code: SpanStatusCode.ERROR, message: problem });
+        context.with(own, () => {
+          duration().record((performance.now() - from) / 1000, point);
+          if (problem === undefined) return log.info(name, facts);
+          // The error has no message of the problem, because a message can hold a path
+          log.error(`The work ${name} got a problem.`, new Error(`The work ${name} got the problem ${problem}.`), facts);
+        });
+        span.end();
+      },
+    };
+  };
+
+  return {
+    run<T>(operation: FileOperation, work: () => T, read: (result: T) => FileOutcome): T {
+      const { own, end } = start(operation);
+      let result: T;
+      try {
+        result = context.with(own, work);
+      } catch (error) {
+        end(undefined, error);
+        throw error;
+      }
+      end(read(result));
+      return result;
+    },
+    async runAsync<T>(operation: FileOperation, work: () => Promise<T>, read: (result: T) => FileOutcome): Promise<T> {
+      const { own, end } = start(operation);
+      let result: T;
+      try {
+        result = await context.with(own, work);
+      } catch (error) {
+        end(undefined, error);
+        throw error;
+      }
+      end(read(result));
+      return result;
     },
   };
 }

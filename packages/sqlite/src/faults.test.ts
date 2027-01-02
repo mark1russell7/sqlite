@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -93,5 +94,14 @@ describe("sqliteFault", () => {
     const b = new Error("b", { cause: a });
     (a as { cause?: unknown }).cause = b;
     expect(sqliteFault(a)).toBeUndefined();
+  });
+});
+
+describe("an error of a different realm", () => {
+  it("is a fault of SQLite, also in a chain of causes", () => {
+    const foreign: unknown = runInNewContext("Object.assign(new Error('database disk image is malformed'), { code: 'ERR_SQLITE_ERROR', errcode: 267 })");
+    expect(foreign instanceof Error).toBe(false);
+    expect(sqliteFault(foreign)).toMatchObject({ kind: "corrupt", action: "quarantine", extendedCode: 267, message: "database disk image is malformed" });
+    expect(sqliteFault(new Error("The log is broken", { cause: foreign }))?.kind).toBe("corrupt");
   });
 });

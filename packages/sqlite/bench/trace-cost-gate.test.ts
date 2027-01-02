@@ -14,6 +14,7 @@ import {
   CHECKPOINT_CLAIM,
   checkpointRead,
   MIN_TRACE_JOBS,
+  missingRecords,
   SDK_CLAIM_CASES,
   SDK_STEPS,
   sdkCost,
@@ -319,6 +320,31 @@ describe("the gate records of the verdict", { timeout: 70_000 }, () => {
   });
 
   it("writes no record without the folder", () => {
-    expect(verdictRun([...free, ...checkpointFree], false)).toEqual({ status: 0, records: {} });
+    expect(verdictRun([...free, ...sdkFree, ...checkpointFree], false)).toEqual({ status: 0, records: {} });
+  });
+
+  it.each([
+    ["no record with an SDK", [...free, ...checkpointFree]],
+    ["one job with no record with an SDK", [...free, ...sdkFree.filter(({ job }) => job !== "2"), ...checkpointFree]],
+    ["one job with no record at all", [...free, ...sdkFree, ...checkpointFree].filter(({ job }) => job !== "2")],
+    ["one job with no pair of the case all", [...free.filter((line) => line.job !== "3" || line.case !== "all"), ...sdkFree, ...checkpointFree]],
+  ])("fails for a run with %s", (_name, records) => {
+    expect(verdictRun(records, false).status).toBe(1);
+  });
+});
+
+describe("missingRecords", () => {
+  const free = lines(MIN_TRACE_JOBS, 1, 0.002, "plan");
+  const sdk = sdkLines(MIN_TRACE_JOBS, () => 1.03, 0.01, "plan sdk");
+
+  it("gives nothing for a complete run, and for a run with no limits with an SDK", () => {
+    expect(missingRecords([...free, ...sdk], true)).toEqual([]);
+    expect(missingRecords(free, false)).toEqual([]);
+  });
+
+  it("names each part of the plan that has no record", () => {
+    expect(missingRecords([...free.filter(({ job }) => job !== "1"), ...sdk], true)).toEqual([`The records have ${MIN_TRACE_JOBS - 1} jobs of ${MIN_TRACE_JOBS}.`]);
+    expect(missingRecords(free.filter((line) => line.job !== "3" || line.pair !== "aa" || line.case !== "get"), false)).toEqual(["The job 3 has no pair of the case get."]);
+    expect(missingRecords([...free, ...sdk.filter((line) => line.job !== "4" || line.to !== "call")], true)).toEqual(["The job 4 has no pair of the case get for the step none to call."]);
   });
 });

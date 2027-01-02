@@ -5,6 +5,7 @@
  *
  * @packageDocumentation
  */
+import { refusePromise } from "./thenable.ts";
 
 /** One problem that a validator of the Standard Schema found. The path gives the place of the problem in the value. */
 export interface StandardIssue {
@@ -55,11 +56,6 @@ function isStandardSchema<E>(parse: Parse<E>): parse is StandardSchema<E> {
   return "~standard" in parse;
 }
 
-/** This function tells if a value is a promise or a different thenable. */
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return typeof value === "object" && value !== null && typeof (value as { then?: unknown }).then === "function";
-}
-
 /**
  * This function gives the parse function of a parse. A validator of the Standard Schema must give its result at once,
  * because a log reads its events synchronously.
@@ -68,12 +64,9 @@ export function parseFunction<E>(parse: Parse<E>): (value: unknown) => E {
   if (!isStandardSchema(parse)) return parse;
   const standard = parse["~standard"];
   return (value) => {
-    const result = standard.validate(value);
-    if (isThenable(result)) {
-      // The log does not wait for the promise. This handler stops a later rejection from becoming an unhandled rejection.
-      result.then(undefined, () => undefined);
-      throw new TypeError(`The schema of ${standard.vendor} validates asynchronously. A log reads its events synchronously, so it needs a synchronous schema.`);
-    }
+    const given = standard.validate(value);
+    refusePromise(given, `The schema of ${standard.vendor} validates asynchronously. A log reads its events synchronously, so it needs a synchronous schema.`);
+    const result = given as StandardResult<E>;
     if (result.issues !== undefined) throw new SchemaError(standard.vendor, result.issues);
     return result.value;
   };

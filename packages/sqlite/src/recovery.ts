@@ -4,7 +4,8 @@
  *
  * @packageDocumentation
  */
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { errorMessage } from "@mark1russell7/text";
+import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -22,7 +23,8 @@ import {
   type Redaction,
   type RestorableLog,
 } from "./event-log.ts";
-import { messageOf, sqliteFault, type SqliteFault } from "./faults.ts";
+import { sqliteFault, type SqliteFault } from "./faults.ts";
+import { observed, type FileOutcome, type FileTelemetry } from "./file-facts.ts";
 import { NodeDatabase } from "./node-sqlite.ts";
 import { isBrokenFile, readBrokenLog, rowsOf } from "./salvage-read.ts";
 import { parseFunction, type Parse } from "./schema.ts";
@@ -41,6 +43,8 @@ export interface IntegrityOptions {
   readonly quick?: boolean | undefined;
   /** This value is the highest count of problems that the check gives. The default is 100. */
   readonly limit?: number | undefined;
+  /** This value gives telemetry to the check. The default is no telemetry. */
+  readonly telemetry?: FileTelemetry | undefined;
 }
 
 /**
@@ -69,12 +73,20 @@ export class IntegrityError extends Error {
  */
 export function checkIntegrity(db: DatabaseSync, options: IntegrityOptions = {}): Integrity {
   const sql = integritySql(options);
-  try {
-    const rows = db.prepare(sql).all() as Record<string, unknown>[];
-    return integrityOfLines(rows.map((row) => String(Object.values(row)[0])));
-  } catch (error) {
-    return integrityOfError(error);
-  }
+  const check = (): Integrity => {
+    try {
+      const rows = db.prepare(sql).all() as Record<string, unknown>[];
+      return integrityOfLines(rows.map((row) => String(Object.values(row)[0])));
+    } catch (error) {
+      return integrityOfError(error);
+    }
+  };
+  return observed(options.telemetry, "check", check, checkOutcome);
+}
+
+/** This function gives the outcome of a check for its telemetry. The text of a problem can hold a name, so only the count goes out. */
+export function checkOutcome(integrity: Integrity): FileOutcome {
+  return { kind: integrity.ok ? "passed" : "broken", facts: { "sqlite.file.problems": integrity.problems.length }, problem: integrity.ok ? undefined : "corrupt" };
 }
 
 /**
@@ -99,7 +111,7 @@ export function integrityOfLines(lines: readonly string[]): Integrity {
 /** This function gives the result of a check that threw. A fault of a broken file is a problem. It throws each other error. */
 export function integrityOfError(error: unknown): Integrity {
   if (!isBrokenFile(error)) throw error;
-  return { ok: false, problems: [messageOf(error)] };
+  return { ok: false, problems: [errorMessage(error)] };
 }
 
 /** The options of `quarantine`. */
@@ -108,6 +120,8 @@ export interface QuarantineOptions {
   readonly folder?: string | undefined;
   /** This value is the time in the name of the quarantine folder. The default is the time of the call. */
   readonly now?: Date | undefined;
+  /** This value gives telemetry to the move of the files. The default is no telemetry. */
+  readonly telemetry?: FileTelemetry | undefined;
 }
 
 /** The result of a quarantine. */
@@ -130,10 +144,18 @@ export const COMPANIONS = ["-wal", "-shm", "-journal", ""] as const;
  * Close each connection to the file first. The WAL file moves before the main file: a WAL file without its main file
  * must not go into a new file. The function throws when the path has none of the files.
  *
+ * When a move fails, the function moves the files back and throws the error. Thus the main file keeps its WAL file. When a
+ * file does not go back, the error names the folder that has it.
+ *
  * @param path - The path of the database file.
  * @param options - The folder of the quarantine and the time in its name.
  */
 export function quarantine(path: string, options: QuarantineOptions = {}): Quarantined {
+  return observed(options.telemetry, "quarantine", () => moveAway(path, options), ({ files }) => ({ kind: "moved", facts: { "sqlite.file.files": files.length } }));
+}
+
+/** This function does the work of `quarantine`. */
+function moveAway(path: string, options: QuarantineOptions): Quarantined {
   const present = COMPANIONS.filter((suffix) => existsSync(path + suffix));
   if (present.length === 0) throw new Error(`There is no database file at ${path}.`);
   const folder = quarantineFolder(path, options, (candidate) => {
@@ -146,16 +168,32 @@ export function quarantine(path: string, options: QuarantineOptions = {}): Quara
     }
   });
   const files: string[] = [];
+  const moved: { readonly from: string; readonly to: string }[] = [];
   try {
     for (const suffix of present) {
       const target = join(folder, basename(path) + suffix);
       renameSync(path + suffix, target);
       files.push(target);
+      moved.push({ from: path + suffix, to: target });
     }
-  } finally {
-    if (files.length === 0) rmdirSync(folder);
+  } catch (error) {
+    const stay = moved.reverse().filter(({ from, to }) => !movedBack(from, to));
+    if (stay.length > 0) throw new Error(`The quarantine of ${path} stopped, and ${stay.map(({ to }) => basename(to)).join(", ")} is now in ${folder}. Move it back before an open of the path: ${errorMessage(error)}`, { cause: error });
+    rmdirSync(folder);
+    throw error;
   }
   return { folder, database: present.includes("") ? join(folder, basename(path)) : undefined, files };
+}
+
+/** This function moves a file back to its path, and tells if it did. It replaces no file. */
+function movedBack(from: string, to: string): boolean {
+  if (existsSync(from)) return false;
+  try {
+    renameSync(to, from);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -210,6 +248,8 @@ export interface SalvageOptions<E> {
   readonly parse: Parse<E>;
   /** This value is the table of the log in the broken file. The default is `events`. */
   readonly table?: string | undefined;
+  /** This value gives telemetry to the salvage. The default is no telemetry. */
+  readonly telemetry?: FileTelemetry | undefined;
 }
 
 /** The result of a salvage. */
@@ -269,6 +309,17 @@ const areTexts = (...values: readonly unknown[]): boolean => values.every((value
  * @param options - The parse of the events and the table of the log.
  */
 export function salvageEventLog<E extends LogRecord>(source: string, target: EventLog<E>, options: SalvageOptions<E>): Salvaged {
+  return observed(options.telemetry, "salvage", () => salvageInto(source, target, options), (salvaged) => salvageOutcome(salvaged.added + salvaged.duplicate, salvaged.lost + salvaged.conflict, salvaged.lostUncertain === true));
+}
+
+/** This function gives the outcome of a salvage for its telemetry, from the counts of the kept and the lost events. */
+export function salvageOutcome(kept: number, lost: number, uncertain: boolean): FileOutcome {
+  const complete = lost === 0 && !uncertain;
+  return { kind: complete ? "complete" : "lost", facts: { "sqlite.salvage.kept": kept, "sqlite.salvage.lost": lost, "sqlite.salvage.lost_uncertain": uncertain }, problem: complete ? undefined : "lost-events" };
+}
+
+/** This function does the work of `salvageEventLog`. */
+function salvageInto<E extends LogRecord>(source: string, target: EventLog<E>, options: SalvageOptions<E>): Salvaged {
   const table = options.table ?? "events";
   checkTable(table);
   const counts = { read: 0, added: 0, duplicate: 0, conflict: 0, refused: 0, lost: 0, redacted: 0, prunes: 0, lowWaters: 0 };
@@ -316,7 +367,7 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
       counts.read++;
     } catch (error) {
       counts.lost++;
-      problems.push(`The event at the position ${String(seq)} is not valid: ${messageOf(error)}`);
+      problems.push(`The event at the position ${String(seq)} is not valid: ${errorMessage(error)}`);
     }
     if (pending.length >= BATCH) flush();
   };
@@ -328,7 +379,7 @@ export function salvageEventLog<E extends LogRecord>(source: string, target: Eve
     db?.close();
     // The statement is correct SQL. Thus an SQL error also comes from the file, for example "unsupported file format".
     if (!isBrokenFile(error) && sqliteFault(error)?.kind !== "sql") throw error;
-    return { ...counts, lostUncertain: true, problems: [`The file is not readable: ${messageOf(error)}`] };
+    return { ...counts, lostUncertain: true, problems: [`The file is not readable: ${errorMessage(error)}`] };
   }
   try {
     // A log of 0.9 or older has no column of redactions
@@ -359,19 +410,19 @@ function readRows<T, R>(db: DatabaseSync, table: string, columns: string, what: 
   const rows: R[] = [];
   let last = 0;
   try {
-    for (const row of rowsOf<T>(db.prepare(`SELECT ${columns} FROM ${table} NOT INDEXED`))) {
+    for (const row of rowsOf<T>(db.prepare(`SELECT ${columns} FROM "${table}" NOT INDEXED`))) {
       last++;
       try {
         rows.push(rowOf(row));
       } catch (error) {
-        problems.push(`The row ${String(last)} of ${what} is not valid: ${messageOf(error)}`);
+        problems.push(`The row ${String(last)} of ${what} is not valid: ${errorMessage(error)}`);
       }
     }
     return rows;
   } catch (error) {
     if (sqliteFault(error)?.kind === "sql") return rows;
     if (!isBrokenFile(error)) throw error;
-    problems.push(`The read of ${what} stopped after the row ${String(last)}, so the new log can add a removed event again: ${messageOf(error)}`);
+    problems.push(`The read of ${what} stopped after the row ${String(last)}, so the new log can add a removed event again: ${errorMessage(error)}`);
     return rows;
   }
 }
@@ -396,7 +447,7 @@ function readPrunes(db: DatabaseSync, table: string, problems: string[]): PruneR
 /** This function tells if a table of a broken file has a column. A table that SQLite cannot read gives false. */
 function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
   try {
-    db.prepare(`SELECT ${column} FROM ${table} LIMIT 0`);
+    db.prepare(`SELECT ${column} FROM "${table}" LIMIT 0`);
     return true;
   } catch (error) {
     if (!isBrokenFile(error) && sqliteFault(error)?.kind !== "sql") throw error;
@@ -408,9 +459,12 @@ function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
 export interface SnapshotOptions {
   /**
    * This value is the mode of the file of the copy, for example `0o600` for owner-only rights. The file has the mode before
-   * the first byte of the copy. The default is the mode that SQLite gives. Windows does not use the mode.
+   * the first byte of the copy. A read-only mode, for example `0o400`, has the write right of the owner until the copy is
+   * complete. The default is the mode that SQLite gives. Windows does not use the mode.
    */
   readonly mode?: number | undefined;
+  /** This value gives telemetry to the snapshot. The default is no telemetry. */
+  readonly telemetry?: FileTelemetry | undefined;
 }
 
 /** The result of `snapshot`. */
@@ -436,13 +490,21 @@ export interface Snapshot {
  * @param options - The mode of the file of the copy.
  */
 export function snapshot(db: DatabaseSync, path: string, options: SnapshotOptions = {}): Snapshot {
+  return observed(options.telemetry, "snapshot", () => writeSnapshot(db, path, options.mode), ({ bytes }) => ({ kind: "written", facts: { "sqlite.file.bytes": bytes } }));
+}
+
+/** The rights that the owner needs while SQLite writes a copy. */
+const OWNER_WRITES = 0o600;
+
+/** This function does the work of `snapshot`. */
+function writeSnapshot(db: DatabaseSync, path: string, mode: number | undefined): Snapshot {
   const temporary = `${path}.${randomUUID().slice(0, 8)}.tmp`;
   refuseOldJournal(path);
   try {
     // VACUUM INTO writes into an empty file and keeps its mode
-    if (options.mode !== undefined) writeFileSync(temporary, "", { flag: "wx", mode: options.mode });
+    if (mode !== undefined) writeFileSync(temporary, "", { flag: "wx", mode: mode | OWNER_WRITES });
     db.prepare("VACUUM INTO ?").run(temporary);
-    syncFile(temporary);
+    syncFile(temporary, mode);
     // A different program can open the path during the copy
     refuseOldJournal(path);
     renameSync(temporary, path);
@@ -462,10 +524,11 @@ function refuseOldJournal(path: string): void {
   }
 }
 
-/** This function writes the data of a file to the disk. */
-export function syncFile(path: string): void {
+/** This function writes the data of a file to the disk. First it takes away the rights that `mode` does not have. */
+export function syncFile(path: string, mode?: number): void {
   const fd = openSync(path, "r+");
   try {
+    if (mode !== undefined && (mode & OWNER_WRITES) !== OWNER_WRITES) fchmodSync(fd, fstatSync(fd).mode & mode);
     fsyncSync(fd);
   } finally {
     closeSync(fd);

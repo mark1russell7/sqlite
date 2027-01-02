@@ -7,12 +7,13 @@
  *
  * @packageDocumentation
  */
+import { errorMessage } from "@mark1russell7/text";
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { openDatabase } from "./database.ts";
-import { messageOf, sqliteFault, systemCode } from "./faults.ts";
-import { COPY_BUSY_TIMEOUT_MS, databaseFacts, inUse, isDatabase, nameInUse, NO_TELEMETRY, type CopyDatabasesOptions } from "./folder-copy.ts";
+import { sqliteFault, systemCode } from "./faults.ts";
+import { COPY_BUSY_TIMEOUT_MS, databaseFacts, fileKind, inUse, nameInUse, NO_TELEMETRY, type CopyDatabasesOptions } from "./folder-copy.ts";
 import type { FileCopy, FolderCopy } from "./folder-facts.ts";
 import { withReadDescriptor } from "./read-descriptor.ts";
 import { snapshot, syncFolder } from "./recovery.ts";
@@ -29,19 +30,18 @@ interface Entries {
   readonly skipped: readonly string[];
 }
 
-/** This function tells the kind of a file. A file that does not open is a `file`, so its copy gives the error a record. */
-function kindOf(path: string): FileCopy["kind"] {
-  try {
-    return isDatabase(path) ? "database" : "file";
-  } catch {
-    return "file";
-  }
-}
-
-/** This function reads the entries of a folder in alphabetical sequence. The copy of a database has the rows of its companions, so they are not in the lists. */
+/**
+ * This function reads the entries of a folder in alphabetical sequence. The copy of a database has the rows of its
+ * companions, so they are not in the lists. A file that went away after the read of the names is not in the lists.
+ */
 function entriesOf(folder: string): Entries {
   const all = readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
-  const files = all.filter((entry) => entry.isFile()).map(({ name }) => ({ name, kind: kindOf(join(folder, name)) }));
+  const files = all
+    .filter((entry) => entry.isFile())
+    .map(({ name }) => ({ name, found: fileKind(join(folder, name)) }))
+    .filter(({ found }) => found !== "gone")
+    // A file that does not open is a `file`, so its copy gives the error a record
+    .map(({ name, found }) => ({ name, kind: found === "database" ? ("database" as const) : ("file" as const) }));
   const databases = new Set(files.filter(({ kind }) => kind === "database").map(({ name }) => name));
   return {
     files: files.filter(({ name, kind }) => kind === "database" || !databases.has(COMPANION.exec(name)?.[1] ?? "")),
@@ -98,7 +98,7 @@ function withoutTemporary(path: string, problem: string): string {
     rmSync(path, { force: true });
     return problem;
   } catch (error) {
-    return `${problem} The temporary file ${path} stays: ${messageOf(error)}`;
+    return `${problem} The temporary file ${path} stays: ${errorMessage(error)}`;
   }
 }
 
@@ -114,7 +114,7 @@ function copyOne(to: string, name: string, kind: FileCopy["kind"], write: (tempo
     renameSync(join(to, temporary), join(to, name));
     return record;
   } catch (error) {
-    return { name, kind, bytes: 0, problem: withoutTemporary(join(to, temporary), messageOf(error)), fault: sqliteFault(error)?.kind ?? null, code: systemCode(error) ?? null, rows: {} };
+    return { name, kind, bytes: 0, problem: withoutTemporary(join(to, temporary), errorMessage(error)), fault: sqliteFault(error)?.kind ?? null, code: systemCode(error) ?? null, rows: {} };
   }
 }
 

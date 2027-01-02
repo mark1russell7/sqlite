@@ -26,6 +26,7 @@ import {
   SCALE_FORMAT,
   type ScaleRecord,
   scaleEvents,
+  spaceOf,
 } from "./shared.ts";
 
 const ARM = fileURLToPath(new URL("./arm.ts", import.meta.url));
@@ -67,10 +68,12 @@ function removeFiles(events: number): void {
   for (const suffix of ["", "-wal", "-shm"]) rmSync(`${pathOf(events)}${suffix}`, { force: true });
 }
 
+/** The facts of the build of the rung before. They give the size of each event. */
+let before: Built | undefined;
+
 /** This function throws when the folder has too little free space for the file of a rung. */
 function checkSpace(events: number): void {
-  // The file takes about 1.1 KiB for each event with its two indexes. The WAL file and a rebuilt index need more.
-  const need = events * 1300 + 512 * 2 ** 20;
+  const need = spaceOf(events, before);
   const disk = statfsSync(dir);
   const free = disk.bavail * disk.bsize;
   if (free < need) throw new Error(`The folder ${dir} has ${free} bytes free. The rung of ${events} events needs ${need} bytes.`);
@@ -115,6 +118,7 @@ async function measureRung(events: number): Promise<ScaleRecord> {
   removeFiles(events);
   checkSpace(events);
   const built = build(events);
+  before = built;
   const run = await freshRun({
     base: {
       id: "sqlite",
@@ -155,6 +159,7 @@ async function measureRung(events: number): Promise<ScaleRecord> {
     sqlite: sqliteVersion(),
     cpu: run.env.cpu,
     built,
+    planned: rungs,
     measures,
     skipped: run.skipped.map((skip) => ({ measure: skip.case, reason: skip.reason })),
     real: [

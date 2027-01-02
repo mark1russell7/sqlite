@@ -174,4 +174,33 @@ describe.runIf(HAS_AUTHORIZER)("eachStatement on a confined connection", () => {
       file.close();
     }
   });
+
+  it("gives no statement for a text with only a byte order mark, and reads a script after one", () => {
+    const db = new nodeSqlite.DatabaseSync(":memory:");
+    for (const text of ["\uFEFF", "\uFEFF -- a comment\n"]) expect([...eachStatement({ prepare: () => expect.fail("no prepare") }, text)]).toEqual([]);
+    expect([...eachStatement(db, "\uFEFFSELECT 1; SELECT 2")].map((statement) => statement.sourceSQL.replace("\uFEFF", ""))).toEqual(["SELECT 1;", "SELECT 2"]);
+    db.close();
+  });
+
+  it("gives prepare one statement and not the full rest, so the cost grows with the length of the script", () => {
+    const db = new nodeSqlite.DatabaseSync(":memory:");
+    db.exec("CREATE TABLE t (x)");
+    const trigger = (n: number): string => `CREATE TEMP TRIGGER t${String(n)} AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN ';' END; DELETE FROM t WHERE 0; END;`;
+    /** The count of characters that `prepare` gets for a script of 3n statements. */
+    const given = (n: number): number => {
+      let count = 0;
+      const source = { prepare: (sql: string) => ((count += sql.length), db.prepare(sql)) };
+      const script = Array.from({ length: n }, (_, i) => `${trigger(i)} INSERT INTO t VALUES ('a;''b' /* ; */); SELECT "a;", [b;] FROM (SELECT 1 AS "a;", 2 AS [b;]); -- ;\n`).join("");
+      let statements = 0;
+      for (const statement of eachStatement(source, script)) {
+        expect(statement.sourceSQL.endsWith(";")).toBe(true);
+        statements++;
+      }
+      expect(statements).toBe(3 * n);
+      expect(count).toBeLessThan(2 * script.length);
+      return count;
+    };
+    expect(given(200) / given(100)).toBeLessThan(2.2);
+    db.close();
+  });
 });

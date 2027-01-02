@@ -5,15 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
 import { addMissingColumns, migrate, SCHEMA_VERSIONS_TABLE, schemaVersion, tableColumns, userVersion, type Migration, type MigrationStep } from "./migrate.ts";
-
-/** This function closes the connection. It ignores the error of a connection that the test closed. */
-function closeQuietly(db: { close(): void }): void {
-  try {
-    db.close();
-  } catch {
-    // The test closed the connection
-  }
-}
+import { closeQuietly } from "../test/helpers.ts";
 
 let folder: string;
 let file: string;

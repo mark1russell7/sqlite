@@ -86,13 +86,38 @@ export function tableKey(spec: TableSpec, row: object): string {
   return spec.key.map((field) => String((row as Row)[field])).join(" | ");
 }
 
+/** This function tells if the column of a kind is an integer. The column of each other kind is a text. */
+function isInteger(kind: TableFieldKind | undefined): boolean {
+  return kind === "count" || kind === "order";
+}
+
+/** This function gives each pair of names that differ only in their case. SQLite ignores only the case of A to Z. */
+function sameNames(names: readonly string[]): [string, string][] {
+  const seen = new Map<string, string>();
+  const pairs: [string, string][] = [];
+  for (const each of names) {
+    const key = each.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase());
+    const earlier = seen.get(key);
+    if (earlier === undefined) seen.set(key, each);
+    else pairs.push([earlier, each]);
+  }
+  return pairs;
+}
+
 /**
  * This function checks the specs themselves. It gives one text for each problem. Each key field is in `required`. Each
- * unique field and each reference is a field of the table. A reference names a field that is unique in its table.
+ * unique field and each reference is a field of the table. A reference names a field that is unique in its table, and both
+ * fields are integers or both are texts.
+ *
+ * SQLite compares names with no regard to case, and it keeps the names that start with `sqlite_`. Thus two names of tables or
+ * of fields must differ in more than their case, and no table has such a start.
  */
 export function specProblems(specs: TableSpecs): string[] {
   const problems: string[] = [];
+  for (const [first, second] of sameNames(Object.keys(specs))) problems.push(`The tables ${first} and ${second} have the same name in SQLite.`);
   for (const [table, spec] of Object.entries(specs)) {
+    if (/^sqlite_/i.test(table)) problems.push(`${table} starts with sqlite_, and SQLite keeps such names.`);
+    for (const [first, second] of sameNames(Object.keys({ ...spec.required, ...spec.optional }))) problems.push(`${table}: the fields ${first} and ${second} have the same name in SQLite.`);
     if (spec.key.length === 0) problems.push(`${table} has no key.`);
     for (const field of spec.key) if (!Object.hasOwn(spec.required, field)) problems.push(`${table}: the key field ${field} is not a required field.`);
     for (const field of Object.keys(spec.optional ?? {})) if (Object.hasOwn(spec.required, field)) problems.push(`${table}: the field ${field} is required and optional.`);
@@ -103,6 +128,8 @@ export function specProblems(specs: TableSpecs): string[] {
       if (target === undefined) problems.push(`${table}.${field} names the table ${to.table}, and the specs do not have it.`);
       else if (!(target.key.length === 1 && target.key[0] === to.field) && !(target.unique ?? []).includes(to.field)) {
         problems.push(`${table}.${field} names ${to.table}.${to.field}, and that field is not unique.`);
+      } else if (isInteger(fieldKind(spec, field)) !== isInteger(fieldKind(target, to.field))) {
+        problems.push(`${table}.${field} names ${to.table}.${to.field}, and only one of them is an integer.`);
       }
     }
   }
@@ -190,12 +217,16 @@ export function compareRows(spec: TableSpec, a: object, b: object): number {
 }
 
 /**
- * This function gives the canonical text of a table file: a JSON list with the rows in the order of the key. The indent is
- * two spaces, and a newline ends the text. A file in this form gives small diffs in git.
+ * This function gives the canonical text of a table file: a JSON list with the rows in the order of the key. The fields of a
+ * row have the order of the spec: the fields of `required`, then the fields of `optional`. A field that the spec does not have comes
+ * last. The indent is two spaces, and a newline ends the text. A file in this form gives small diffs in git.
  */
 export function tableText(spec: TableSpec, rows: readonly object[]): string {
+  // JSON.stringify puts a name such as "1" first in each object, so the order of such names is the same in each row too
+  const fields = Object.keys({ ...spec.required, ...spec.optional });
+  const ordered = (row: Row): Row => Object.fromEntries([...fields.filter((field) => Object.hasOwn(row, field)), ...Object.keys(row)].map((field) => [field, row[field]]));
   return `${JSON.stringify(
-    [...rows].sort((a, b) => compareRows(spec, a, b)),
+    [...rows].sort((a, b) => compareRows(spec, a, b)).map((row) => ordered(row as Row)),
     null,
     2,
   )}\n`;
@@ -225,13 +256,13 @@ function condition(column: string, kind: TableFieldKind): string {
       // The SQLite of Node 22 keeps the hour 24 in strftime, so the condition also reads the hour
       return (
         `${seconds} GLOB '${day}T${clock}' AND substr(${column}, 12, 2) < '24' AND strftime('%Y-%m-%dT%H:%M:%S', ${seconds}) IS ${seconds} AND ` +
-        `(substr(${column}, 20) = 'Z' OR (${column} GLOB '*Z' AND substr(${column}, 20, 1) = '.' AND ${fraction} <> '' AND ${fraction} NOT GLOB '*[^0-9]*'))`
+        `instr(${column}, char(0)) = 0 AND (substr(${column}, 20) = 'Z' OR (${column} GLOB '*Z' AND substr(${column}, 20, 1) = '.' AND ${fraction} <> '' AND ${fraction} NOT GLOB '*[^0-9]*'))`
       );
     }
     case "count":
-      return `${column} >= 0`;
+      return `${column} BETWEEN 0 AND ${String(Number.MAX_SAFE_INTEGER)}`;
     case "order":
-      return `${column} >= 1`;
+      return `${column} BETWEEN 1 AND ${String(Number.MAX_SAFE_INTEGER)}`;
   }
 }
 
@@ -240,14 +271,15 @@ function condition(column: string, kind: TableFieldKind): string {
  * the references agree with `tableProblems`. SQLite checks a reference only at the end of the transaction, and only with
  * `PRAGMA foreign_keys = ON`. Thus the rows can go in with any order of the tables.
  *
- * One rule differs: a `STRICT` column of texts changes a number to its text, and `tableProblems` refuses the number.
+ * One rule differs: a `STRICT` column changes a value of a different type when it loses nothing. A column of texts takes a
+ * number as its text, and a column of integers takes `"1"` as 1. `tableProblems` refuses both.
  */
 export function tableSql(specs: TableSpecs): string {
   refuseBadSpecs(specs);
   return Object.entries(specs)
     .map(([table, spec]) => {
       const column = ([field, kind]: readonly [string, TableFieldKind], required: boolean): string => {
-        const type = kind === "count" || kind === "order" ? "INTEGER" : "TEXT";
+        const type = isInteger(kind) ? "INTEGER" : "TEXT";
         const to = spec.references !== undefined && Object.hasOwn(spec.references, field) ? spec.references[field] : undefined;
         const reference = to === undefined ? "" : ` REFERENCES ${name(to.table)} (${name(to.field)}) DEFERRABLE INITIALLY DEFERRED`;
         const unique = (spec.unique ?? []).includes(field) ? " UNIQUE" : "";

@@ -121,14 +121,15 @@ function accepts(specs: TableSpecs, rows: Readonly<Record<string, readonly unkno
   }
 }
 
-/** Texts near the edges of each kind. The text has no NUL and no lone surrogate, because SQLite ends or changes such a text. */
+/** Texts near the edges of each kind. The text has no lone surrogate, because SQLite changes such a text. */
 const texts = fc.oneof(
   fc.constantFrom("", " ", "\u00a0\u2003", "\ufeff", "a", "client", "'", "https://", "https://example.org/a", "HTTPS://example.org", "http://example.org"),
   fc.constantFrom("2026-02-28", "2026-02-29", "2024-02-29", "2026-13-01", "2026-1-1", "0000-01-01", "2026-04-31"),
   fc.constantFrom("2026-02-28T23:59:59Z", "2026-02-28T24:00:00Z", "2026-02-30T00:00:00Z", "2026-02-28T23:59:60Z", "2026-02-28T23:59:59.9999Z", "2026-02-28T23:59:59.Z", "2026-02-28T23:59:59.1xZ", "2026-02-28T23:59:59", "2026-02-28T23:59:59+00:00"),
-  fc.string({ unit: "grapheme", maxLength: 4 }).filter((text) => !text.includes("\0")),
+  fc.constantFrom("\0", " \0", "a\0", "client\0", "https://\0", "2026-02-28\0", "2026-02-28T23:59:59Z\0", "2026-02-28T23:59:59.1Z\0", "2026-02-28T23:59:59.1Z\0x"),
+  fc.string({ unit: "grapheme", maxLength: 4 }),
 );
-const integers = fc.oneof(fc.integer({ min: -2, max: 3 }), fc.maxSafeInteger());
+const integers = fc.oneof(fc.integer({ min: -2, max: 3 }), fc.maxSafeInteger(), fc.constantFrom(2 ** 53 - 1, 2 ** 53, 2 ** 60));
 const isNumber = (kind: TableFieldKind): boolean => kind === "count" || kind === "order";
 
 describe("tableSql", () => {
@@ -182,6 +183,27 @@ describe("tableSql", () => {
     db.prepare('INSERT INTO "a ""b""" VALUES (1, ?)').run("it's");
     expect(() => db.prepare('INSERT INTO "a ""b""" VALUES (2, ?)').run("its")).toThrow(/CHECK/);
     db.close();
+  });
+
+  it("refuses two names that SQLite reads as one, a name that SQLite keeps, and a reference of an integer to a text", () => {
+    const row = { id: "order" } as const;
+    expect(specProblems({ Ab: { key: ["id"], required: row }, aB: { key: ["id"], required: row } })).toEqual(["The tables Ab and aB have the same name in SQLite."]);
+    expect(specProblems({ t: { key: ["id"], required: row, optional: { ID: "text" } } })).toEqual(["t: the fields id and ID have the same name in SQLite."]);
+    expect(specProblems({ SQLite_t: { key: ["id"], required: row } })).toEqual(["SQLite_t starts with sqlite_, and SQLite keeps such names."]);
+    const other: TableSpecs = { t: { key: ["id"], required: { id: "order", of: "text" }, references: { of: { table: "u", field: "id" } } }, u: { key: ["id"], required: row } };
+    expect(specProblems(other)).toEqual(["t.of names u.id, and only one of them is an integer."]);
+    // SQLite ignores the case of A to Z only, so these two names differ
+    const wide: TableSpecs = { é: { key: ["id"], required: row }, É: { key: ["id"], required: row } };
+    expect(specProblems(wide)).toEqual([]);
+    expect(accepts(wide, {})).toBe(true);
+  });
+
+  it("gives one text for each order of the fields of a row", () => {
+    const spec: TableSpecs[string] = { key: ["id"], required: { id: "order", b: "text" }, optional: { a: "text" } };
+    const text = tableText(spec, [{ id: 1, b: "x", a: "y" }, { id: 2, b: "z" }]);
+    expect(text).toBe(tableText(spec, [{ b: "z", id: 2 }, { a: "y", b: "x", id: 1 }]));
+    expect(Object.keys((JSON.parse(text) as object[])[0] as object)).toEqual(["id", "b", "a"]);
+    expect(tableText(spec, [{ other: 1, b: "x", id: 1 }])).toContain("other");
   });
 });
 

@@ -1,18 +1,13 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
 import { migrate, schemaVersion, userVersion } from "./migrate.ts";
 import { ensureProjection } from "./projection.ts";
 import { transaction } from "./transaction.ts";
-
-/** This function closes the connection. It ignores the error of a connection that the test closed. */
-function closeQuietly(db: { close(): void }): void {
-  try {
-    db.close();
-  } catch {
-    // The test closed the connection
-  }
-}
+import { closeQuietly } from "../test/helpers.ts";
 
 let db: DatabaseSync;
 
@@ -194,5 +189,38 @@ describe("ensureProjection", () => {
     expect(() => ensureProjection(db, SCHEMA_1, { version: 1, part: "search" })).toThrow(/needs the list of its tables/);
     expect(() => ensureProjection(db, SCHEMA_1, { version: 1, part: "search", tables: ["sqlite_master"] })).toThrow(RangeError);
     expect(objects()).toEqual([]);
+  });
+
+  it("takes no write lock for a file of the same version", () => {
+    const folder = mkdtempSync(join(tmpdir(), "sqlite-projection-"));
+    const path = join(folder, "a.db");
+    const first = openDatabase(path);
+    const second = openDatabase(path);
+    try {
+      ensureProjection(first, "CREATE TABLE t (x)", { version: 1 });
+      first.exec("BEGIN IMMEDIATE");
+      expect(ensureProjection(second, "CREATE TABLE t (x)", { version: 1, check: () => true })).toEqual({ rebuilt: false, from: 1 });
+      expect(() => ensureProjection(second, "CREATE TABLE t (x)", { version: 2 })).toThrow(/locked/);
+    } finally {
+      second.close();
+      first.close();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a version that SQLite cannot keep, and keeps a large version of a part", () => {
+    expect(() => ensureProjection(db, "CREATE TABLE t (x)", { version: 2 ** 31 })).toThrow(RangeError);
+    expect(() => ensureProjection(db, "CREATE TABLE t (x)", { version: 2 ** 53, part: "p", tables: ["t"] })).toThrow(RangeError);
+    expect(ensureProjection(db, "CREATE TABLE t (x)", { version: 2 ** 31 - 1 }).rebuilt).toBe(true);
+    expect(ensureProjection(db, "CREATE TABLE t (x)", { version: 2 ** 31 - 1 }).rebuilt).toBe(false);
+    expect(ensureProjection(db, "CREATE TABLE u (x)", { version: 2 ** 31, part: "p", tables: ["u"] }).rebuilt).toBe(true);
+    expect(ensureProjection(db, "CREATE TABLE u (x)", { version: 2 ** 31, part: "p", tables: ["u"] }).rebuilt).toBe(false);
+  });
+
+  it("refuses an async schema, and keeps the old projection", () => {
+    ensureProjection(db, "CREATE TABLE t (x)", { version: 1 });
+    expect(() => ensureProjection(db, (async () => Promise.reject(new Error("late"))) as never, { version: 2 })).toThrow(TypeError);
+    expect(userVersion(db)).toBe(1);
+    expect(objects()).toEqual(["table t"]);
   });
 });

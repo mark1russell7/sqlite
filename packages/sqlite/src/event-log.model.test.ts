@@ -5,7 +5,7 @@ import { seedOf } from "@mark1russell7/rigor-generators";
 import { runModel, step, type Step } from "@mark1russell7/rigor-testkit/model";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import type { LogRecord, PruneRecord, Redaction } from "./event-log.ts";
+import type { LogRecord, Pruned, Redaction } from "./event-log.ts";
 import { openEventLog, type EventLogFile } from "./event-log-file.ts";
 
 interface Fact extends LogRecord {
@@ -36,6 +36,8 @@ interface Model {
   lowAll: string | undefined;
   /** The count of prunes. */
   prunes: number;
+  /** The facts of the last prune when it removed no event. */
+  emptyPrune: { readonly key: string; readonly at: string } | undefined;
 }
 
 type Sut = EventLogFile<Fact>;
@@ -95,10 +97,14 @@ const pruneStep = fc
       } else {
         for (const type of types) model.low.set(type, later(model.low.get(type), through) ?? through);
       }
-      model.prunes++;
-      const expected: PruneRecord = {
+      // A prune that removes nothing and repeats the last prune gives the record of the last one
+      const key = JSON.stringify([through, types, head, complete]);
+      const isRepeat = removed.length === 0 && model.emptyPrune?.key === key;
+      if (!isRepeat) model.prunes++;
+      const isLimit = [...model.rows.values()].some((row) => inRange(row) && row.seq < head);
+      const expected: Pruned = {
         n: model.prunes,
-        at,
+        at: isRepeat ? (model.emptyPrune as { at: string }).at : at,
         types,
         through,
         count: removed.length,
@@ -106,8 +112,10 @@ const pruneStep = fc
         last: removed.at(-1)?.seq,
         head,
         complete,
+        stop: complete ? undefined : isLimit ? "limit" : "head",
       };
       expect(record).toEqual(expected);
+      if (!isRepeat) model.emptyPrune = removed.length === 0 ? { key, at } : undefined;
     }),
   );
 
@@ -147,7 +155,7 @@ function check(sut: Sut, model: Model): void {
 describe("the prune and the redaction of a log, against a model", () => {
   it("keeps the head, gives no position two times, keeps each redacted id and position, and records each prune", async () => {
     await runModel<Sut, Model>({
-      create: () => ({ sut: openEventLog(":memory:", parse), model: { head: 0, given: new Set(), rows: new Map(), low: new Map(), lowAll: undefined, prunes: 0 } }),
+      create: () => ({ sut: openEventLog(":memory:", parse), model: { head: 0, given: new Set(), rows: new Map(), low: new Map(), lowAll: undefined, prunes: 0, emptyPrune: undefined } }),
       steps: fc.oneof({ arbitrary: appendStep, weight: 5 }, { arbitrary: pruneStep, weight: 2 }, { arbitrary: redactStep, weight: 1 }),
       check,
       dispose: (sut) => sut.close(),
