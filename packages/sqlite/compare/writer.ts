@@ -5,8 +5,10 @@
  * The writer writes `m` events, one after the other. With `--writes 0`, it writes until a stop. After each
  * acknowledgement, it writes the line `ack <id>` to its standard output at once. Thus the driver knows each acknowledged
  * write when it stops the writer or the server. At its end, the writer writes one JSON line with its result.
+ *
+ * With `--barrier`, the writer opens its store, writes the line `ready` and waits for the end of its standard input.
  */
-import { writeSync } from "node:fs";
+import { readSync, writeSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { type Arm, isArm, writeEvent, type WriterResult } from "./shared.ts";
 import { openWriter } from "./stores.ts";
@@ -21,6 +23,7 @@ const { values } = parseArgs({
     run: { type: "string", default: "w" },
     "mongo-uri": { type: "string" },
     "stop-on-error": { type: "boolean", default: false },
+    barrier: { type: "boolean", default: false },
   },
 });
 const arm = values.arm ?? "";
@@ -45,13 +48,21 @@ const store = openWriter({
 const ms: number[] = [];
 let errors = 0;
 let error = "";
-const start = performance.now();
+if (values.barrier) {
+  line("ready");
+  // The parent ends the input of each writer at the same time
+  while (readSync(0, Buffer.alloc(16)) > 0);
+}
+const now = (): number => performance.timeOrigin + performance.now();
+const startedAt = now();
+let endedAt = startedAt;
 for (let w = 0; writes === 0 || w < writes; w++) {
   const event = writeEvent(values.run, writer, w, events);
   const t = performance.now();
   try {
     await store.write(event);
     ms.push(performance.now() - t);
+    endedAt = now();
     line(`ack ${event.id}`);
   } catch (caught) {
     errors += 1;
@@ -59,7 +70,6 @@ for (let w = 0; writes === 0 || w < writes; w++) {
     if (values["stop-on-error"]) break;
   }
 }
-const wallMs = performance.now() - start;
 await store.close();
 const result: WriterResult = {
   kind: "result",
@@ -70,6 +80,7 @@ const result: WriterResult = {
   ms,
   starts: store.starts(),
   rss: process.memoryUsage().rss,
-  wallMs,
+  startedAt,
+  endedAt,
 };
 line(JSON.stringify(result));

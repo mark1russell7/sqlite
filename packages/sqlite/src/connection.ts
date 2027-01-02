@@ -26,7 +26,13 @@ export interface SqlStatement {
   iterate(...parameters: SqlValue[]): Iterable<unknown>;
 }
 
-/** The part of a connection that the package uses. `DatabaseSync` of `node:sqlite` has it. */
+/**
+ * The part of a connection that the package uses. `DatabaseSync` of `node:sqlite` has it.
+ *
+ * A read does not round an integer. An integer can be too large for a safe integer of JavaScript (2^53 - 1). Then
+ * `node:sqlite` and the adapter of sql.js throw, and the adapter of SQLite in WebAssembly gives a `bigint`. Use `CAST (x AS TEXT)` to read such an
+ * integer in the same form on each driver.
+ */
 export interface SqlConnection {
   /** This function starts one or more SQL statements with no parameters. */
   exec(sql: string): void;

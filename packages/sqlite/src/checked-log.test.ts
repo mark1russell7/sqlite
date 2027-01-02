@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -33,6 +33,8 @@ const PAGE = 4096;
 const now = new Date("2026-11-16T12:00:00Z");
 const QUARANTINE = "log.db.broken-20261116T120000Z";
 const options: CheckedEventLogOptions<Padded> = { quarantine: { now } };
+// @ts-expect-error The telemetry of a recovery is a field of the options. A field of `quarantine` has no reader.
+void ({ quarantine: { telemetry: undefined } } satisfies CheckedEventLogOptions<Padded>);
 
 /** This function writes a closed log file of `COUNT` events. The close moves the WAL into the file. */
 function writeLog(path: string): void {
@@ -305,6 +307,74 @@ describe("a crash at each step of a recovery", () => {
   });
 });
 
+describe("a recovery that is not complete, after a move of the data folder", () => {
+  /** This function stops a recovery after the step, and moves the data folder. It gives the new path of the file. */
+  function stopAndMove(step: string, change: (record: string) => string = (record) => record): string {
+    const from = join(folder, "before");
+    mkdirSync(from);
+    const old = join(from, "log.db");
+    writeLog(old);
+    breakIndexRoot(old);
+    expect(() =>
+      openCheckedEventLogWith(old, parse, options, (done) => {
+        if (done === step) throw new Error("stop");
+      }),
+    ).toThrow("stop");
+    const to = join(folder, "after");
+    renameSync(from, to);
+    const record = join(to, "log.db.recovery.json");
+    writeFileSync(record, change(readFileSync(record, "utf8")));
+    return join(to, "log.db");
+  }
+
+  /** The record of an earlier version has the full path of the folder. */
+  const oldForm = (record: string): string => JSON.stringify({ ...(JSON.parse(record) as object), folder: join(folder, "before", QUARANTINE) });
+
+  it.each(["recorded", "moved-main", "renamed"])("completes after the step %s, also with the record of an earlier version", (step) => {
+    for (const change of [undefined, oldForm]) {
+      const moved = stopAndMove(step, change);
+      const result = openCheckedEventLog(moved, parse, options);
+      expect(result.kind).toBe("recovered");
+      expect(result.log.count()).toBe(COUNT);
+      result.log.close();
+      expect(listRecoveries(moved).map((entry) => [entry.kind, entry.folder])).toEqual([["recovered", join(folder, "after", QUARANTINE)]]);
+      expect(existsSync(join(folder, "before"))).toBe(false);
+      rmSync(join(folder, "after"), { recursive: true });
+    }
+  });
+
+  it("completes from a different working folder when the first open had a relative path", () => {
+    writeLog(file);
+    breakIndexRoot(file);
+    const earlier = process.cwd();
+    try {
+      process.chdir(folder);
+      expect(() =>
+        openCheckedEventLogWith("log.db", parse, options, (done) => {
+          if (done === "recorded") throw new Error("stop");
+        }),
+      ).toThrow("stop");
+    } finally {
+      process.chdir(earlier);
+    }
+    const result = openCheckedEventLog(file, parse, options);
+    expect(result.kind).toBe("recovered");
+    result.log.close();
+    expect(existsSync(join(folder, QUARANTINE, "log.db"))).toBe(true);
+  });
+
+  it("keeps the full path of a quarantine folder that is not next to the file", () => {
+    const elsewhere = join(folder, "quarantine");
+    mkdirSync(elsewhere);
+    writeLog(file);
+    breakIndexRoot(file);
+    const result = openCheckedEventLog(file, parse, { quarantine: { now, folder: elsewhere } });
+    result.log.close();
+    const record = JSON.parse(readFileSync(join(elsewhere, QUARANTINE, "log.db.recovery.json"), "utf8")) as { folder: string };
+    expect(record.folder).toBe(join(elsewhere, QUARANTINE));
+  });
+});
+
 describe("listRecoveries", () => {
   /** This function opens a broken log at a time, and closes it. */
   function recoverAt(iso: string): void {
@@ -388,6 +458,31 @@ describe("listRecoveries", () => {
     expect(again.kind).toBe("recovered");
     again.log.close();
     expect(listRecoveries(file).map((entry) => [entry.kind, entry.id])).toEqual([["recovered", QUARANTINE]]);
+  });
+
+  it("goes over an entry that is a broken link, and gives each different recovery", () => {
+    recoverAt("2026-11-16T12:00:00Z");
+    symlinkSync(join(folder, "missing"), join(folder, "log.db.broken-link"));
+    expect(listRecoveries(file).map((entry) => entry.id)).toEqual([QUARANTINE]);
+  });
+
+  it("gives a record with a cause that is not complete as no-read", () => {
+    const fault = { kind: "corrupt", action: "quarantine", code: 11, extendedCode: 11, message: "broken" };
+    const causes: unknown[] = [
+      { kind: "integrity", integrity: { ok: "no", problems: [] } },
+      { kind: "integrity", integrity: { ok: false, problems: [1] } },
+      { kind: "fault", fault: {} },
+      { kind: "fault", fault: { ...fault, code: "11" } },
+      { kind: "fault", fault: { ...fault, message: undefined } },
+    ];
+    const record = { format: "sqlite-recovery/1", kind: "recovered", folder: "x", at: "2026-11-16T12:00:00.000Z", salvage: { kept: 1, lost: 0, problems: [] } };
+    for (const [n, cause] of [...causes, { kind: "fault", fault }].entries()) {
+      mkdirSync(join(folder, `log.db.broken-${String(n)}`));
+      writeFileSync(join(folder, `log.db.broken-${String(n)}`, "log.db.recovery.json"), JSON.stringify({ ...record, cause }));
+    }
+    const kinds = new Map(listRecoveries(file).map((entry) => [entry.id, entry.kind]));
+    expect(causes.map((_cause, n) => kinds.get(`log.db.broken-${String(n)}`))).toEqual(causes.map(() => "no-read"));
+    expect(kinds.get(`log.db.broken-${String(causes.length)}`)).toBe("recovered");
   });
 
   it("reads the quarantine folders in the folder of the option folder", () => {

@@ -48,8 +48,16 @@ function reasonOf(outcome: Outcome, steps: readonly StepResult[], maxGrowth: num
   return `The interval of the step ${step(open)} is ${times(open.low)} to ${times(open.high)}, across ${claim}.`;
 }
 
-/** This function gives the growth verdict of one measure from the records of a run. */
-export function growthOf(records: readonly ScaleRecord[], measure: Measure): MeasureGrowth {
+/** This function gives the rungs of the plan of a run, from its records. A record with no plan gives its own rung. */
+export function plannedRungs(records: readonly ScaleRecord[]): number[] {
+  return [...new Set(records.flatMap((record) => record.planned ?? [record.events]))].sort((a, b) => a - b);
+}
+
+/**
+ * This function gives the growth verdict of one measure from the records of a run. A rung of `planned` with no value has
+ * no read, so the verdict is `cannot decide`: the steps next to it tell nothing about that rung.
+ */
+export function growthOf(records: readonly ScaleRecord[], measure: Measure, planned: readonly number[] = plannedRungs(records)): MeasureGrowth {
   const klass = MEASURE_GROWTH[measure];
   const { maxGrowth } = GROWTH_CLASSES[klass];
   const rounds: GrowthRound[] = records.flatMap((record) =>
@@ -60,6 +68,8 @@ export function growthOf(records: readonly ScaleRecord[], measure: Measure): Mea
   const noRead = (reason: string): MeasureGrowth => ({ measure, class: klass, maxGrowth, outcome: "cannot decide", reason, steps: [] });
   const sizes = new Set(rounds.map((round) => round.size)).size;
   if (sizes < 2) return noRead(`The records give ${sizes} rungs of the measure. A growth needs 2 rungs or more.`);
+  const empty = planned.filter((events) => !rounds.some((round) => round.size === events));
+  if (empty.length > 0) return noRead(`The records give no value of the measure at ${empty.map((events) => events.toLocaleString("en-US")).join(", ")} events.`);
   let steps: StepResult[];
   try {
     steps = growthVerdict(rounds, { maxGrowth, level: LEVEL }).steps.map((each): StepResult => ({

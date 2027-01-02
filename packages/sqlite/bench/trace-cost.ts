@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gateLine, gateRecord, gateRunPlace, writeGateLine, writeGateRecord, type GateRecordCase, type NotSlowerVerdict } from "@mark1russell7/rigor-bench";
 import { benchEnv } from "@mark1russell7/rigor-bench/fresh";
-import { CHECKPOINT_CLAIM, checkpointRead, type CheckpointRead, SDK_STEPS, sdkCost, sdkCostText, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine, verdictRecordCases } from "./trace-cost-gate.ts";
+import { CHECKPOINT_CLAIM, checkpointRead, type CheckpointRead, missingRecords, SDK_STEPS, sdkCost, sdkCostText, sdkMargins, sdkRead, TRACE_CASES, TRACE_CLAIM, TRACE_ROUNDS, TRACE_SDK_ROUNDS, TRACE_STEPS, traceCostRead, traceJobs, traceMargin, verdictLine, verdictRecordCases } from "./trace-cost-gate.ts";
 
 const CHILD = fileURLToPath(new URL("./trace-cost-child.ts", import.meta.url));
 const CHECKPOINT_CHILD = fileURLToPath(new URL("./checkpoint-cost-child.ts", import.meta.url));
@@ -106,7 +106,7 @@ function sdkVerdict(lines: readonly unknown[], summary: string | undefined): voi
   const costs = sdkCost(lines);
   const margins = sdkMargins(process.env["TRACE_SDK_LIMITS"]);
   if (costs.length === 0) {
-    // The gate has limits and no measure, so its record is a no read. The jobs with no record block the gate of the trace.
+    // The gate has limits and no measure, so its record is a no read. `planVerdict` then fails the run.
     if (margins !== undefined) keepRecord(SDK_GATE.id, SDK_GATE.title, []);
     return;
   }
@@ -154,6 +154,18 @@ function checkpointVerdict(lines: readonly unknown[], jobs: readonly string[], s
   if (read.gate.outcome !== "within") process.exitCode = 1;
 }
 
+/** This function fails the run when a gate has limits and a record of the plan is missing. A flip makes no record with an SDK. */
+function planVerdict(lines: readonly unknown[], margin: number | undefined): void {
+  const limits = sdkMargins(process.env["TRACE_SDK_LIMITS"]);
+  if (margin === undefined && limits === undefined) return;
+  const flip = lines.some((each) => typeof each === "object" && each !== null && (each as { record?: unknown }).record === "env" && (each as { flip?: unknown }).flip === true);
+  const missing = missingRecords(lines, limits !== undefined && !flip);
+  if (missing.length === 0) return;
+  for (const text of missing) line(text);
+  line(`::error title=${TRACE_GATE.title}::The run has no read: ${missing.length} parts of the plan have no record. ${missing[0]}`);
+  process.exitCode = 1;
+}
+
 /** This function reads the jobs of a folder against the margin, prints the read and sets the exit code. */
 function verdict(folder: string): void {
   let lines: unknown[];
@@ -173,6 +185,7 @@ function verdict(folder: string): void {
     line(`job ${item.job}, ${item.case}: trace / no trace ${item.ratio.toFixed(4)}, A/A ${item.aaRatio?.toFixed(4) ?? "none"}, ${item.rounds} rounds`);
     rows.push(`| ${item.job} | ${item.case} | ${item.ratio.toFixed(4)} | ${item.aaRatio?.toFixed(4) ?? "none"} | ${item.rounds} |`);
   }
+  planVerdict(lines, margin);
   sdkVerdict(lines, summary);
   checkpointVerdict(lines, jobs.map(({ job }) => job), summary);
   const derived = read.derived === undefined ? undefined : Math.exp(read.derived.limit);

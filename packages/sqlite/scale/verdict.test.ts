@@ -2,8 +2,8 @@
 // passes a growth above its claim, or a lock that passes a run with no read.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { GROWTH_CLASSES, MEASURE_GROWTH, MEASURES, RUNG_EVENTS, SCALE_FORMAT, type Measure, type ScaleRecord } from "./shared.ts";
-import { growthOf, lockFailure, MEASURE_LOCK, type LockInput } from "./verdict.ts";
+import { GROWTH_CLASSES, MEASURE_GROWTH, MEASURES, RUNG_EVENTS, SCALE_FORMAT, spaceOf, type Measure, type ScaleRecord } from "./shared.ts";
+import { growthOf, lockFailure, MEASURE_LOCK, type LockInput, plannedRungs } from "./verdict.ts";
 
 interface GoodStep {
   readonly from: number;
@@ -106,10 +106,31 @@ describe("the lock of the growth gate", () => {
     expect(failureOf("append", most)).toMatch(/^The median growth of the step 1,000 to 10,000 is 3\.16 times, not under the claim of 2\.00 times\.$/);
   });
 
+  it("fails a run with a planned rung that has no value of the measure", () => {
+    const good = recordsOf("append", () => 5);
+    // Each runner skipped the measure at one rung, so its record has no value of it
+    for (const events of RUNG_EVENTS) {
+      const skipped = good.map((record) => (record.events === events ? { ...record, measures: [] } : record));
+      expect(lockFailure(growthOf(skipped, "append"))).toBe(`The records give no value of the measure at ${events.toLocaleString("en-US")} events.`);
+    }
+    // No job got to its last rung, so that rung has no record
+    const stopped = good.filter((record) => record.events < 1e7).map((record) => ({ ...record, planned: RUNG_EVENTS }));
+    expect(plannedRungs(stopped)).toEqual(RUNG_EVENTS);
+    expect(lockFailure(growthOf(stopped, "append"))).toMatch(/at 10,000,000 events/);
+  });
+
   it("fails a run with too few runners and a run with no value", () => {
     for (const measure of ["append", "open"] as const) {
       expect(failureOf(measure, () => 5, 3), measure).toMatch(/coverage/);
       expect(lockFailure(growthOf([], measure)), measure).toMatch(/A growth needs 2 rungs or more/);
     }
+  });
+});
+
+describe("the free space of a rung", () => {
+  it("is two times the file that the rung before tells, and a reserve", () => {
+    const file = 1e7 * 1400;
+    expect(spaceOf(1e7, { events: 1e6, bytes: 1e6 * 1400 })).toBe(2 * file + 512 * 2 ** 20);
+    expect(spaceOf(1e3, undefined)).toBeGreaterThan(2 * 1e3 * 1400);
   });
 });

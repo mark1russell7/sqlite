@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
 import { eventLog, type EventLog, type LogRecord } from "./event-log.ts";
-import { FOLD_SNAPSHOT_PART, FOLD_SNAPSHOT_SCHEMA_VERSION, foldSnapshot, type FoldMark, type FoldRow } from "./fold-snapshot.ts";
+import { FOLD_SNAPSHOT_PART, FOLD_SNAPSHOT_SCHEMA_VERSION, foldSnapshot, type FoldMark, type FoldRow, type FoldSnapshot } from "./fold-snapshot.ts";
 import { openFoldSnapshot } from "./fold-snapshot-file.ts";
 import { schemaVersion, setSchemaVersion } from "./migrate.ts";
+import { closeQuietly } from "../test/helpers.ts";
 
 interface Note extends LogRecord {
   readonly name: string;
@@ -20,15 +21,6 @@ const ROWS: readonly FoldRow[] = [
   { part: "report", value: '{"id":"r1"}' },
   { part: "report", value: '{"id":"r2"}' },
 ];
-
-/** This function closes the connection. It ignores the error of a connection that the test closed. */
-function closeQuietly(db: { close(): void }): void {
-  try {
-    db.close();
-  } catch {
-    // The test closed the connection
-  }
-}
 
 let db: DatabaseSync;
 let logDb: DatabaseSync;
@@ -131,6 +123,64 @@ describe("the snapshot of a fold", () => {
     expect(readAll(store)).toEqual({ mark: SECOND, rows: [] });
   });
 
+  it("refuses the next row of an iterator that the work kept", () => {
+    const store = foldSnapshot(db);
+    store.write(KEY, SECOND, ROWS);
+    const kept = store.read(KEY, log, (_mark, rows) => {
+      const iterator = rows[Symbol.iterator]();
+      expect(iterator.next().done).toBe(false);
+      return iterator;
+    });
+    expect(() => kept?.next()).toThrow("valid only in the work of its read");
+  });
+
+  it("accepts a write in chunks after rows with an iterator that throws, and closes the rows of a stopped write", async () => {
+    const store = foldSnapshot(db);
+    const bad: Iterable<FoldRow> = {
+      [Symbol.iterator]: () => {
+        throw new Error("no iterator");
+      },
+    };
+    await expect(store.writeInChunks(KEY, SECOND, bad)).rejects.toThrow("no iterator");
+    let closed = false;
+    function* rows(): Generator<FoldRow> {
+      try {
+        for (;;) yield { part: "item", value: "x" };
+      } finally {
+        closed = true;
+      }
+    }
+    const pause = async (): Promise<void> => {
+      store.clear();
+      return Promise.resolve();
+    };
+    await expect(store.writeInChunks(KEY, SECOND, rows(), { rows: 2, pause })).rejects.toThrow("A clear of the snapshot stopped the write");
+    expect(closed).toBe(true);
+    expect(await store.writeInChunks(KEY, SECOND, ROWS)).toBe(3);
+  });
+
+  it("gives the count of a write in chunks when only the removal of the old rows fails", async () => {
+    const store = foldSnapshot(db);
+    store.write(KEY, SECOND, Array.from({ length: 10 }, () => ({ part: "old", value: "x" })));
+    const pause = (): Promise<void> => (readAll(store)?.mark.seq === 3 ? Promise.reject(new Error("the disk is full")) : Promise.resolve());
+    expect(await store.writeInChunks(KEY, { seq: 3, id: "e-c" }, ROWS, { rows: 2, pause })).toBe(3);
+    expect(readAll(store)).toEqual({ mark: { seq: 3, id: "e-c" }, rows: ROWS });
+    expect(await store.writeInChunks(KEY, SECOND, ROWS)).toBe(3);
+  });
+
+  it("swaps the rows in a file with a view of a missing table, and keeps a view of the rows and the setting", async () => {
+    const store = foldSnapshot(db);
+    const table = (db.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%rows%' ORDER BY length(name) LIMIT 1").get() as { name: string }).name;
+    db.exec(`CREATE VIEW broken AS SELECT * FROM missing; CREATE VIEW parts AS SELECT count(*) AS n FROM "${table}"`);
+    store.write(KEY, SECOND, [{ part: "a", value: "b" }]);
+    for (const legacy of [0, 1]) {
+      db.exec(`PRAGMA legacy_alter_table = ${String(legacy)}`);
+      expect(await store.writeInChunks(KEY, SECOND, ROWS)).toBe(3);
+      expect(db.prepare("SELECT n FROM parts").get()).toEqual({ n: 3 });
+      expect(db.prepare("PRAGMA legacy_alter_table").get()).toEqual({ legacy_alter_table: legacy });
+    }
+  });
+
   it("refuses the rows after the work of the read", () => {
     const store = foldSnapshot(db);
     store.write(KEY, SECOND, ROWS);
@@ -174,7 +224,7 @@ describe("the snapshot of a fold", () => {
 const many = (size: number): FoldRow[] => Array.from({ length: size }, (_, index) => ({ part: "item[]", value: `{"n":${index}}` }));
 // The count of the rows in the table of the snapshot, and in the table of a write in chunks.
 const tableRows = (): number => Number((db.prepare("SELECT COUNT(*) AS n FROM fold_snapshot_rows").get() as { n: number }).n);
-const nextRows = (): number => Number((db.prepare("SELECT COUNT(*) AS n FROM fold_snapshot_next").get() as { n: number }).n);
+const nextRows = (): number => Number((db.prepare("SELECT COUNT(*) AS n FROM fold_snapshot_next WHERE n > 0").get() as { n: number }).n);
 
 // The read and the write of 0.4, with the statements of src/fold-snapshot.ts at v0.4.1. Its read reads each row of the
 // table of rows, and its write replaces the rows and the meta row in one transaction.
@@ -193,6 +243,9 @@ const write04 = (mark: FoldMark, rows: readonly FoldRow[]): void => {
   db.exec("COMMIT");
 };
 const THIRD: FoldMark = { seq: 3, id: "e-c" };
+
+/** This function gives the mark of an event of the log. */
+const markOf = (name: string): FoldMark => ({ id: `e-${name}`, seq: log.get(`e-${name}`)?.seq ?? 0 });
 
 describe("the write of a snapshot in chunks", () => {
   it("gives the snapshot of a write in one transaction, and keeps no old row", async () => {
@@ -362,6 +415,51 @@ describe("the write of a snapshot in chunks", () => {
     expect(nextRows()).toBe(0);
     // The stopped write frees the snapshot for the next write.
     await expect(store.writeInChunks(KEY, THIRD, ROWS)).resolves.toBe(3);
+  });
+
+  it("stops with an error when a second writer changes the snapshot in the write, and the snapshot of that writer stays", async () => {
+    // Each case is the work of a second object in one pause of the first write. The guard of an object does not see it.
+    const many = Array.from({ length: 30 }, (_, n) => ({ part: "row", value: String(n) }));
+    const other = { version: 3, key: "other" };
+    const cases: { name: string; work: (second: FoldSnapshot) => unknown; rows: readonly FoldRow[] | undefined; key: typeof KEY }[] = [
+      { name: "write", work: (second) => second.write(other, markOf("b"), ROWS), rows: ROWS, key: other },
+      { name: "clear", work: (second) => second.clear(), rows: undefined, key: KEY },
+      { name: "writeInChunks", work: (second) => second.writeInChunks(other, markOf("b"), ROWS, { rows: 2 }), rows: ROWS, key: other },
+    ];
+    for (const { name, work, rows: expected, key } of cases) {
+      for (const at of [1, 4, 7]) {
+        const first = foldSnapshot(db);
+        const second = foldSnapshot(db);
+        first.write(KEY, markOf("a"), ROWS);
+        let pauses = 0;
+        let beside: unknown;
+        const pause = async (): Promise<void> => {
+          pauses += 1;
+          if (pauses === at) beside = work(second);
+          await Promise.resolve();
+        };
+        await expect(first.writeInChunks(KEY, markOf("c"), many, { rows: 5, pause }), `${name} at ${String(at)}`).rejects.toThrow(/A different writer changed the snapshot/);
+        await beside;
+        expect(first.read(key, log, (_, found) => [...found]), `${name} at ${String(at)}`).toEqual(expected);
+      }
+    }
+  });
+
+  it("keeps the rows of a second write that starts after the swap", async () => {
+    const first = foldSnapshot(db);
+    const second = foldSnapshot(db);
+    const many = Array.from({ length: 30 }, (_, n) => ({ part: "row", value: String(n) }));
+    first.write(KEY, markOf("a"), many);
+    let beside: Promise<number> | undefined;
+    const pause = async (): Promise<void> => {
+      // The mark of the first write is in the file from its swap on.
+      if (first.read(KEY, log, (mark) => mark.id) === "e-b" && beside === undefined) beside = second.writeInChunks(KEY, markOf("c"), many, { rows: 4 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    await expect(first.writeInChunks(KEY, markOf("b"), ROWS, { rows: 5, pause })).resolves.toBe(3);
+    await expect(beside).resolves.toBe(30);
+    expect(second.read(KEY, log, (mark, found) => [mark.id, [...found].length])).toEqual(["e-c", 30]);
+    expect(nextRows()).toBe(0);
   });
 
   it("refuses a chunk that is not a whole number of 1 or more rows, or that has no characters", async () => {

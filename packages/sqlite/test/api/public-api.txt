@@ -47,6 +47,10 @@ type EventLogOptions: .#EventLogOptions
 FOLD_SNAPSHOT_PART: .#FOLD_SNAPSHOT_PART
 FOLD_SNAPSHOT_SCHEMA_VERSION: .#FOLD_SNAPSHOT_SCHEMA_VERSION
 type FileCopy: .#FileCopy
+type FileOperation: .#FileOperation
+type FileOutcome: .#FileOutcome
+type FileOutcomeKind: .#FileOutcomeKind
+type FileTelemetry: .#FileTelemetry
 type FoldKey: .#FoldKey
 type FoldMark: .#FoldMark
 type FoldRow: .#FoldRow
@@ -55,6 +59,7 @@ type FoldSnapshotFile: .#FoldSnapshotFile
 type FolderCopy: .#FolderCopy
 type FolderOperation: .#FolderOperation
 type FolderTelemetry: .#FolderTelemetry
+ForeignKeysOffStep: .#ForeignKeysOffStep
 type Integrity: .#Integrity
 IntegrityError: .#IntegrityError
 type IntegrityOptions: .#IntegrityOptions
@@ -67,6 +72,7 @@ type MarkLog: .#MarkLog
 type MigrateOptions: .#MigrateOptions
 type Migrated: .#Migrated
 Migration: .#Migration
+MigrationStep: .#MigrationStep
 NOOP_CHECKPOINT_SQLITE: .#NOOP_CHECKPOINT_SQLITE
 type Nested: .#Nested
 type Newer: .#Newer
@@ -78,6 +84,7 @@ type Projected: .#Projected
 ProjectionOptions: .#ProjectionOptions
 type PruneOptions: .#PruneOptions
 type PruneRecord: .#PruneRecord
+type Pruned: .#Pruned
 type QuarantineOptions: .#QuarantineOptions
 type Quarantined: .#Quarantined
 type ReadOptions: .#ReadOptions
@@ -144,6 +151,7 @@ databaseFacts: .#databaseFacts
 databaseNames: .#databaseNames
 eachStatement: .#eachStatement
 ensureProjection: .#ensureProjection
+eraseFreeSpace: .#eraseFreeSpace
 eventLog: .#eventLog
 foldSnapshot: .#foldSnapshot
 hasNoopCheckpoint: .#hasNoopCheckpoint
@@ -200,12 +208,14 @@ type FoldKey: .#FoldKey
 type FoldMark: .#FoldMark
 type FoldRow: .#FoldRow
 type FoldSnapshot: .#FoldSnapshot
+type ForeignKeysOffStep: ./portable#ForeignKeysOffStep
 type LogEntry: .#LogEntry
 type LogRecord: .#LogRecord
 type MarkLog: .#MarkLog
 type MigrateOptions: .#MigrateOptions
 type Migrated: .#Migrated
 type Migration: ./portable#Migration
+type MigrationStep: ./portable#MigrationStep
 type Nested: .#Nested
 type Newer: .#Newer
 type OperationFacts: .#OperationFacts
@@ -215,6 +225,7 @@ type Projected: .#Projected
 type ProjectionOptions: ./portable#ProjectionOptions
 type PruneOptions: .#PruneOptions
 type PruneRecord: .#PruneRecord
+type Pruned: .#Pruned
 type ReadOptions: .#ReadOptions
 type ReadTransactionDatabase: .#ReadTransactionDatabase
 type RedactOptions: .#RedactOptions
@@ -248,6 +259,7 @@ addMissingColumns: .#addMissingColumns
 checkpoint: .#checkpoint
 clearDatabase: .#clearDatabase
 ensureProjection: .#ensureProjection
+eraseFreeSpace: .#eraseFreeSpace
 eventLog: .#eventLog
 foldSnapshot: .#foldSnapshot
 migrate: .#migrate
@@ -267,12 +279,17 @@ wasmConnection: .#wasmConnection
 
 CHECKPOINT_REQUEST_DURATION: ./otel#CHECKPOINT_REQUEST_DURATION
 CheckpointTelemetryOptions: ./otel#CheckpointTelemetryOptions
+FILE_OPERATION_DURATION: ./otel#FILE_OPERATION_DURATION
 FOLDER_DATABASE_DURATION: ./otel#FOLDER_DATABASE_DURATION
 FOLDER_FILE_DURATION: ./otel#FOLDER_FILE_DURATION
+FileTelemetryOptions: ./otel#FileTelemetryOptions
 FolderTelemetryOptions: ./otel#FolderTelemetryOptions
+OPERATION_DURATION: ./otel#OPERATION_DURATION
 SQLITE_TRACER: ./otel#SQLITE_TRACER
+STATEMENT_DURATION: ./otel#STATEMENT_DURATION
 SqliteTraceOptions: ./otel#SqliteTraceOptions
 checkpointTelemetry: ./otel#checkpointTelemetry
+fileTelemetry: ./otel#fileTelemetry
 folderTelemetry: ./otel#folderTelemetry
 sqliteTrace: ./otel#sqliteTrace
 
@@ -342,6 +359,7 @@ export declare const CHECK_ISOLATIONS: readonly ["thread", "process"];
 
 ### .#CheckDatabasesOptions
 export interface CheckDatabasesOptions {
+  readonly busyTimeoutMs?: number | undefined;
   readonly telemetry?: FolderTelemetry | undefined;
 }
 
@@ -371,7 +389,8 @@ export type CheckedEventLog<E extends LogRecord> = {
 ### .#CheckedEventLogOptions
 export interface CheckedEventLogOptions<E> extends EventLogFileOptions<E> {
   readonly check?: IntegrityOptions | undefined;
-  readonly quarantine?: QuarantineOptions | undefined;
+  readonly quarantine?: Omit<QuarantineOptions, "telemetry"> | undefined;
+  readonly telemetry?: FileTelemetry | undefined;
 }
 
 ### .#CheckpointData
@@ -517,9 +536,7 @@ export declare class ConfineUnavailableError extends Error {
 }
 
 ### .#CopyDatabasesOptions
-export interface CopyDatabasesOptions extends CheckDatabasesOptions {
-  readonly busyTimeoutMs?: number | undefined;
-}
+export type CopyDatabasesOptions = CheckDatabasesOptions;
 
 ### .#DEFAULT_AUTOCHECKPOINT_PAGES
 export declare const DEFAULT_AUTOCHECKPOINT_PAGES = 1e3;
@@ -549,7 +566,7 @@ export interface EventLog<E extends LogRecord> {
   appendAll<P = never>(events: Iterable<E>, accept?: Accept<E, P>): Appended<E, P>[];
   count(): number;
   counts(): ReadonlyMap<string, number>;
-  prune(options: PruneOptions): PruneRecord;
+  prune(options: PruneOptions): Pruned;
   prunes(): PruneRecord[];
   lowWater(type: string): string | undefined;
   redact(id: string, options: RedactOptions): Redaction | undefined;
@@ -562,6 +579,7 @@ export interface EventLogFile<E extends LogRecord> extends EventLog<E> {
   close(): void;
   checkpoint(mode?: CheckpointMode): Checkpointed;
   setAutocheckpoint(pages: number): void;
+  eraseFreeSpace(): Checkpointed;
 }
 
 ### .#EventLogFileOptions
@@ -587,6 +605,25 @@ export declare const FOLD_SNAPSHOT_SCHEMA_VERSION = 1;
 export interface FileCopy extends DatabaseFacts {
   readonly kind: "database" | "file";
   readonly code: string | null;
+}
+
+### .#FileOperation
+export type FileOperation = "check" | "quarantine" | "recovery" | "salvage" | "snapshot";
+
+### .#FileOutcome
+export interface FileOutcome {
+  readonly kind: FileOutcomeKind;
+  readonly facts: Readonly<Record<string, number | boolean>>;
+  readonly problem?: string | undefined;
+}
+
+### .#FileOutcomeKind
+export type FileOutcomeKind = "passed" | "broken" | "moved" | "written" | "complete" | "lost" | "orphan-journal";
+
+### .#FileTelemetry
+export interface FileTelemetry {
+  run<T>(operation: FileOperation, work: () => T, read: (result: T) => FileOutcome): T;
+  runAsync<T>(operation: FileOperation, work: () => Promise<T>, read: (result: T) => FileOutcome): Promise<T>;
 }
 
 ### .#FoldKey
@@ -619,6 +656,7 @@ export interface FoldSnapshot {
 export interface FoldSnapshotFile extends FoldSnapshot {
   checkpoint(mode?: CheckpointMode): Checkpointed;
   setAutocheckpoint(pages: number): void;
+  eraseFreeSpace(): Checkpointed;
   close(): void;
 }
 
@@ -638,6 +676,9 @@ export interface FolderTelemetry {
   database(operation: FolderOperation, work: () => DatabaseFacts): DatabaseFacts;
   file?(operation: FolderOperation, work: () => FileCopy): FileCopy;
 }
+
+### .#ForeignKeysOffStep
+export type ForeignKeysOffStep<D extends SqlConnection = DatabaseSync> = ForeignKeysOffStep$1<D>;
 
 ### .#Integrity
 export interface Integrity {
@@ -659,6 +700,7 @@ export declare class IntegrityError extends Error {
 export interface IntegrityOptions {
   readonly quick?: boolean | undefined;
   readonly limit?: number | undefined;
+  readonly telemetry?: FileTelemetry | undefined;
 }
 
 ### .#LOWEST_PRIORITY
@@ -729,6 +771,9 @@ export interface Migrated {
 ### .#Migration
 export type Migration<D extends SqlConnection = DatabaseSync> = Migration$1<D>;
 
+### .#MigrationStep
+export type MigrationStep<D extends SqlConnection = DatabaseSync> = MigrationStep$1<D>;
+
 ### .#NOOP_CHECKPOINT_SQLITE
 export declare const NOOP_CHECKPOINT_SQLITE = "3.51.0";
 
@@ -794,10 +839,16 @@ export interface PruneRecord {
   readonly complete: boolean;
 }
 
+### .#Pruned
+export interface Pruned extends PruneRecord {
+  readonly stop?: "limit" | "head" | undefined;
+}
+
 ### .#QuarantineOptions
 export interface QuarantineOptions {
   readonly folder?: string | undefined;
   readonly now?: Date | undefined;
+  readonly telemetry?: FileTelemetry | undefined;
 }
 
 ### .#Quarantined
@@ -882,6 +933,7 @@ export declare const SQLITE_FAULT_ACTIONS: Readonly<Record<SqliteFaultKind, Sqli
 export interface SalvageCounts {
   readonly kept: number;
   readonly lost: number;
+  readonly lostUncertain?: boolean | undefined;
   readonly problems: readonly string[];
 }
 
@@ -889,6 +941,7 @@ export interface SalvageCounts {
 export interface SalvageOptions<E> {
   readonly parse: Parse<E>;
   readonly table?: string | undefined;
+  readonly telemetry?: FileTelemetry | undefined;
 }
 
 ### .#Salvaged
@@ -899,6 +952,7 @@ export interface Salvaged {
   readonly conflict: number;
   readonly refused: number;
   readonly lost: number;
+  readonly lostUncertain?: boolean | undefined;
   readonly redacted: number;
   readonly prunes: number;
   readonly lowWaters: number;
@@ -922,6 +976,7 @@ export interface Snapshot {
 ### .#SnapshotOptions
 export interface SnapshotOptions {
   readonly mode?: number | undefined;
+  readonly telemetry?: FileTelemetry | undefined;
 }
 
 ### .#SourcedStatement
@@ -959,7 +1014,9 @@ export interface SqlJsDatabase {
 export interface SqlJsStatement {
   bind(values: SqlJsValue[]): unknown;
   step(): boolean;
-  getAsObject(): Record<string, unknown>;
+  getAsObject(parameters?: null, config?: {
+    useBigInt?: boolean;
+  }): Record<string, unknown>;
   free(): unknown;
 }
 
@@ -1160,7 +1217,7 @@ export declare function copyDatabases(from: string, to: string, options?: CopyDa
 export declare function copyFolder(from: string, to: string, options?: CopyDatabasesOptions): FolderCopy;
 
 ### .#databaseFacts
-export declare function databaseFacts(folder: string, name: string): DatabaseFacts;
+export declare function databaseFacts(folder: string, name: string, options?: Pick<CheckDatabasesOptions, "busyTimeoutMs">): DatabaseFacts;
 
 ### .#databaseNames
 export declare function databaseNames(folder: string): string[];
@@ -1170,6 +1227,9 @@ export declare function eachStatement<S extends SourcedStatement>(db: StatementS
 
 ### .#ensureProjection
 export declare function ensureProjection<D extends SqlConnection>(db: D, schema: Migration<D>, options: ProjectionOptions<D>): Projected;
+
+### .#eraseFreeSpace
+export declare function eraseFreeSpace(db: SqlConnection): Checkpointed;
 
 ### .#eventLog
 export declare function eventLog<E extends LogRecord>(db: SqlConnection, options: EventLogOptions<E>): EventLog<E>;
@@ -1184,7 +1244,7 @@ export declare function hasNoopCheckpoint(db: VersionDatabase): boolean;
 export declare function listRecoveries(path: string, options?: Pick<QuarantineOptions, "folder">): readonly RecoveryEntry[];
 
 ### .#migrate
-export declare function migrate<D extends SqlConnection>(db: D, migrations: readonly Migration<D>[], options?: MigrateOptions): Migrated;
+export declare function migrate<D extends SqlConnection>(db: D, migrations: readonly MigrationStep<D>[], options?: MigrateOptions): Migrated;
 
 ### .#openCheckedEventLog
 export declare function openCheckedEventLog<E extends LogRecord>(path: string, parse: Parse<E>, options: UncheckedEventLogOptions<E>): UncheckedEventLog<E>;
@@ -1260,27 +1320,44 @@ export interface CheckpointTelemetryOptions {
   readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
 }
 
+### ./otel#FILE_OPERATION_DURATION
+export declare const FILE_OPERATION_DURATION = "sqlite.file.operation.duration";
+
 ### ./otel#FOLDER_DATABASE_DURATION
 export declare const FOLDER_DATABASE_DURATION = "sqlite.folder.database.duration";
 
 ### ./otel#FOLDER_FILE_DURATION
 export declare const FOLDER_FILE_DURATION = "sqlite.folder.file.duration";
 
+### ./otel#FileTelemetryOptions
+export type FileTelemetryOptions = CheckpointTelemetryOptions;
+
 ### ./otel#FolderTelemetryOptions
 export type FolderTelemetryOptions = CheckpointTelemetryOptions;
 
+### ./otel#OPERATION_DURATION
+export declare const OPERATION_DURATION = "sqlite.operation.duration";
+
 ### ./otel#SQLITE_TRACER
 export declare const SQLITE_TRACER = "@mark1russell7/sqlite";
+
+### ./otel#STATEMENT_DURATION
+export declare const STATEMENT_DURATION = "db.client.operation.duration";
 
 ### ./otel#SqliteTraceOptions
 export interface SqliteTraceOptions {
   readonly tracer?: Tracer | undefined;
   readonly namespace?: string | undefined;
+  readonly durations?: boolean | undefined;
+  readonly meterProvider?: MeterProvider | undefined;
   readonly loggerProvider?: DiagnosticsOptions["provider"] | undefined;
 }
 
 ### ./otel#checkpointTelemetry
 export declare function checkpointTelemetry(options?: CheckpointTelemetryOptions): CheckpointTelemetry;
+
+### ./otel#fileTelemetry
+export declare function fileTelemetry(options?: FileTelemetryOptions): FileTelemetry;
 
 ### ./otel#folderTelemetry
 export declare function folderTelemetry(options?: FolderTelemetryOptions): FolderTelemetry;
@@ -1288,8 +1365,17 @@ export declare function folderTelemetry(options?: FolderTelemetryOptions): Folde
 ### ./otel#sqliteTrace
 export declare function sqliteTrace(options?: SqliteTraceOptions): SqlTrace;
 
+### ./portable#ForeignKeysOffStep
+export interface ForeignKeysOffStep<D extends SqlConnection = SqlConnection> {
+  readonly foreignKeys: "off";
+  readonly run: Migration<D>;
+}
+
 ### ./portable#Migration
 export type Migration<D extends SqlConnection = SqlConnection> = string | ((db: D) => void);
+
+### ./portable#MigrationStep
+export type MigrationStep<D extends SqlConnection = SqlConnection> = Migration<D> | ForeignKeysOffStep<D>;
 
 ### ./portable#ProjectionOptions
 export interface ProjectionOptions<D extends SqlConnection = SqlConnection> {

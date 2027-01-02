@@ -271,7 +271,7 @@ describe("salvageEventLog", () => {
     junk(file);
     const target = openEventLog(":memory:", parse);
     const result = salvageEventLog(file, target, { parse });
-    expect(result).toMatchObject({ read: 0, added: 0, lost: 0 });
+    expect(result).toMatchObject({ read: 0, added: 0, lost: 0, lostUncertain: true });
     expect(result.problems).toHaveLength(1);
     expect(() => salvageEventLog(file, target, { parse, table: "a b" })).toThrow(RangeError);
     target.close();
@@ -305,6 +305,48 @@ describe("snapshot", () => {
     expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
     db.close();
     log.close();
+  });
+
+  it("throws for a path with an old WAL file or journal, and does not change the file there", () => {
+    const old = join(folder, "old.db");
+    const source = openDatabase(old, { autocheckpointPages: 0 });
+    source.exec("CREATE TABLE t (v); INSERT INTO t VALUES ('old')");
+    const live = join(folder, "live.db");
+    // The state after a stop of the process: the WAL file stays
+    for (const end of ["", "-wal"]) writeFileSync(live + end, readFileSync(old + end));
+    source.exec("DELETE FROM t; INSERT INTO t VALUES ('new')");
+    const before = readFileSync(live);
+    expect(() => snapshot(source, live)).toThrow(/live\.db-wal is there/);
+    expect(readFileSync(live).equals(before)).toBe(true);
+    rmSync(`${live}-wal`);
+    writeFileSync(`${live}-journal`, "a journal");
+    expect(() => snapshot(source, live)).toThrow(/live\.db-journal is there/);
+    rmSync(`${live}-journal`);
+    // An empty WAL file has no commit
+    writeFileSync(`${live}-wal`, "");
+    snapshot(source, live);
+    source.close();
+    const copy = new DatabaseSync(live);
+    expect(copy.prepare("SELECT v FROM t").all().map((row) => row["v"])).toEqual(["new"]);
+    copy.close();
+    expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("throws when a WAL file comes during the copy", () => {
+    const db = openDatabase(file);
+    db.exec("CREATE TABLE t (v)");
+    const copy = join(folder, "copy.db");
+    const watched = {
+      prepare: (sql: string) => ({
+        run: (path: string) => {
+          writeFileSync(`${copy}-wal`, "a WAL file");
+          return db.prepare(sql).run(path);
+        },
+      }),
+    } as unknown as DatabaseSync;
+    expect(() => snapshot(watched, copy)).toThrow(/copy\.db-wal is there/);
+    db.close();
+    expect(readdirSync(folder).filter((name) => name.includes("copy"))).toEqual(["copy.db-wal"]);
   });
 
   it("throws in a transaction, and leaves no temporary file", () => {

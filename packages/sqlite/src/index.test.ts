@@ -34,6 +34,7 @@ describe("the entry", () => {
       "databaseNames",
       "eachStatement",
       "ensureProjection",
+      "eraseFreeSpace",
       "eventLog",
       "foldSnapshot",
       "hasNoopCheckpoint",

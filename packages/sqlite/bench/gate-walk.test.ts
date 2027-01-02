@@ -16,7 +16,7 @@ function repository(files: Readonly<Record<string, string>> = {}): string {
   const all: Record<string, string> = {
     "package.json": JSON.stringify({ name: "root", devDependencies: { loaded: "1.0.0", other: "1.0.0", tool: "workspace:*" } }),
     "pnpm-workspace.yaml": 'packages:\n  # The packages\n  - "."\n  - "packages/*"\n\noverrides:\n  - none\n',
-    "packages/tool/package.json": JSON.stringify({ name: "tool", scripts: { gate: "node bench/run.ts --fast" }, exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } } }),
+    "packages/tool/package.json": JSON.stringify({ name: "tool", scripts: { gate: "node bench/run.ts --fast" }, exports: { ".": { types: "./build/index.d.ts", import: "./build/index.js" } } }),
     "packages/tool/src/index.ts": 'export { deep } from "./deep.js";\nexport type { Gone } from "./gone.js";\n',
     "packages/tool/src/deep.ts": 'import { one } from "npm-one/entry";\nexport const deep = one;\n',
     "packages/tool/bench/run.ts": 'import "../src/deep.ts";\n',
@@ -68,7 +68,7 @@ describe("the text of a source file", () => {
 });
 
 describe("the walk", () => {
-  it("goes through the packages of the workspace, from a file of dist to its source, and through the strings", () => {
+  it("goes through the packages of the workspace, from a file of build to its source, and through the strings", () => {
     const { files, npm } = closureOf(repository(), ["bench/run.ts"]);
     expect(files).toEqual(["bench/child.ts", "bench/data.json", "bench/run.ts", "packages/tool/package.json", "packages/tool/src/deep.ts", "packages/tool/src/index.ts"]);
     expect(Object.fromEntries(npm)).toEqual({ ".": ["loaded"], "packages/tool": ["npm-one"] });

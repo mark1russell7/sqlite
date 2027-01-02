@@ -72,6 +72,17 @@ afterEach(() => {
   for (const made of folders.splice(0)) rmSync(made, { recursive: true, force: true, maxRetries: 5 });
 });
 
+it("gives a database a problem when an old WAL file comes into the target during the copy", () => {
+  const from = folder();
+  store(join(from, "app.db"), 1);
+  const to = folder();
+  onSync(() => writeFileSync(join(to, "app.db-wal"), "old"));
+  const result = copyFolder(from, to);
+  expect(result.ok).toBe(false);
+  expect(byName(result.files, "app.db")?.problem).toContain("The file app.db-wal is already in");
+  expect(readdirSync(to)).toEqual(["app.db-wal"]);
+});
+
 /** The writer: each transaction adds one row to both tables. It is plain JavaScript, because Node.js 22.13 does not strip the types of a worker. */
 const WRITER = `
 const { DatabaseSync } = require("node:sqlite");

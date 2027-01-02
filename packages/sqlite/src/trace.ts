@@ -40,9 +40,9 @@ export interface StatementSpan {
  * redaction of an event and the restore of a salvage.
  */
 export interface OperationFacts {
-  /** This text is the operation, for example `prune`, `redact` or `restore`. */
+  /** This text is the operation, for example `prune`, `redact`, `restore` or `erase`. */
   readonly operation: string;
-  /** This text is the table of the operation, for example `events`. */
+  /** This text is the table of the operation, for example `events`. It is empty for an operation on the whole file. */
   readonly collection: string;
 }
 
@@ -90,11 +90,6 @@ export interface TraceableConnection {
 
 /** The trace of each connection that `traceConnection` changed. The transactions read it. */
 const traces = new WeakMap<object, SqlTrace>();
-
-/** This function gives the trace of a connection, or `undefined` when the connection has no trace. */
-export function traceOf(db: object): SqlTrace | undefined {
-  return traces.get(db);
-}
 
 /** The methods of a prepared statement that give a span. */
 const RUN_METHODS = ["run", "get", "all"] as const;
@@ -204,6 +199,7 @@ function traceStatement<S extends object>(statement: S, sql: string, trace: SqlT
  * - Each run of a prepared statement (`run`, `get`, `all` and `iterate`) and each `exec` asks the trace for a span. The
  *   span of `iterate` ends at the last row, at an error or at `return`. An iteration that stops with no `return` keeps
  *   its span open.
+ * - A `prepare` that fails gets the span of its statement, with the error.
  * - When the function `live` of the trace gives false at a `prepare`, the statement keeps the methods of the driver. It
  *   gets no span, also after the trace becomes live.
  * - Each transaction of this package (`transaction`, `readTransaction` and `syncedTransaction`) asks the trace for a
@@ -218,9 +214,17 @@ export function traceConnection<D extends TraceableConnection>(db: D, trace: Sql
   if (traces.has(db)) throw new RangeError("The connection has a trace already. Give a connection one trace only.");
   const prepare = db.prepare;
   const exec = db.exec;
-  define(db, "prepare", (sql: string, ...rest: unknown[]) =>
-    traceStatement((prepare as (...values: unknown[]) => object).call(db, sql, ...rest), sql, trace),
-  );
+  define(db, "prepare", (sql: string, ...rest: unknown[]) => {
+    let statement: object;
+    try {
+      statement = (prepare as (...values: unknown[]) => object).call(db, sql, ...rest);
+    } catch (error) {
+      // A text that does not compile has no run, so the span of its statement ends here with the error
+      if (trace.live?.() !== false) trace.statement(() => statementFacts(String(sql)))?.end(error);
+      throw error;
+    }
+    return traceStatement(statement, sql, trace);
+  });
   define(db, "exec", (...values: unknown[]) => inSpan(trace, () => statementFacts(String(values[0])), exec as Method, db, values));
   traces.set(db, trace);
   return db;
@@ -323,9 +327,17 @@ function tokens(sql: string): Token[] {
   return out;
 }
 
-/** This function gives the text of a name token as the SQL text has it. */
+/** A name in quotes that needs no quotes: letters, digits and underscores. */
+const PLAIN_QUOTED = /^(?:"([A-Za-z_][A-Za-z0-9_]*)"|`([A-Za-z_][A-Za-z0-9_]*)`|\[([A-Za-z_][A-Za-z0-9_]*)\])$/;
+
+/**
+ * This function gives the text of a name token as the SQL text has it. A plain name loses its quotes, so `"events"` and
+ * `events` give one name for a span and a metric.
+ */
 function nameText(token: Token): string {
-  return token.raw ?? token.text;
+  if (token.raw !== undefined) return token.raw;
+  const plain = PLAIN_QUOTED.exec(token.text);
+  return plain === null ? token.text : (plain[1] ?? plain[2] ?? plain[3] ?? token.text);
 }
 
 /** This function gives the statements of a list of tokens. A `;` in parentheses, a `CASE` or a trigger body does not end one. */
@@ -380,9 +392,14 @@ function keywordAt(statement: readonly Token[], words: readonly string[], from: 
   return -1;
 }
 
-/** This function gives the name after a keyword at depth 0, or `undefined`. */
+/**
+ * This function gives the name after a keyword at depth 0, or `undefined`. The `FROM` of the operator `IS DISTINCT FROM`
+ * is not the `FROM` of a statement, so the search continues after it. The list of columns is not empty, so a `FROM` of a
+ * statement does not come directly after the word `DISTINCT`.
+ */
 function nameAfter(statement: readonly Token[], words: readonly string[], from: number): string | undefined {
-  const at = keywordAt(statement, words, from);
+  let at = keywordAt(statement, words, from);
+  while (at > 0 && statement[at]?.text === "FROM" && statement[at - 1]?.kind === "word" && statement[at - 1]?.text === "DISTINCT") at = keywordAt(statement, words, at + 1);
   return at === -1 ? undefined : nameAt(statement, at + 1);
 }
 

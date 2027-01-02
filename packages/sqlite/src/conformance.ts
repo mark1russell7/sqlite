@@ -64,6 +64,37 @@ export function describePortable(name: string, open: () => ClosableConnection): 
       });
     });
 
+    it("never rounds an integer that is not a safe integer: it gives a bigint or throws", () => {
+      withDb((db) => {
+        db.exec("CREATE TABLE numbers (n INTEGER, r REAL); INSERT INTO numbers VALUES (9007199254740993, 1e300), (-9007199254740991, 2.5)");
+        const read = (sql: string): unknown => {
+          try {
+            return (db.prepare(sql).get() as { n: unknown }).n;
+          } catch (error) {
+            return error;
+          }
+        };
+        const large = read("SELECT n FROM numbers WHERE n > 0");
+        if (!(large instanceof Error)) expect(large).toBe(9007199254740993n);
+        expect(read("SELECT CAST (n AS TEXT) AS n FROM numbers WHERE n > 0")).toBe("9007199254740993");
+        expect(read("SELECT n FROM numbers WHERE n < 0")).toBe(-9007199254740991);
+        // A large REAL value has no rounding
+        expect(read("SELECT r AS n FROM numbers WHERE n > 0")).toBe(1e300);
+      });
+    });
+
+    it("refuses a file with a negative version, a step that is asynchronous, and a generated column that is there", () => {
+      withDb((db) => {
+        expect(() => migrate(db, [(async () => Promise.reject(new Error("late"))) as never])).toThrow(TypeError);
+        expect(userVersion(db)).toBe(0);
+        db.exec("CREATE TABLE g (x INTEGER, twice INTEGER GENERATED ALWAYS AS (x * 2))");
+        expect(addMissingColumns(db, "g", { twice: "INTEGER", z: "TEXT" })).toEqual(["z"]);
+        expect(tableColumns(db, "g")).toEqual(["x", "z"]);
+        db.exec("PRAGMA user_version = -3");
+        expect(() => migrate(db, ["CREATE TABLE app (x)"])).toThrow(/has the schema version -3/);
+      });
+    });
+
     it("rolls back a step that fails, and keeps the steps before it", () => {
       withDb((db) => {
         expect(() => migrate(db, ["CREATE TABLE a (x)", "CREATE TABLE b (x); SELECT * FROM missing"])).toThrow(/missing/);

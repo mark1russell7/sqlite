@@ -3,7 +3,8 @@
  * cases, the ratios and the format of a record.
  *
  * The question: which store keeps a busy log of record changes on Windows? The arms are the three candidates.
- * - `git`: each change is a commit and a push, with the same 8 git commands as a commit queue that pushes each write.
+ * - `git`: each change is a commit and a push, with the 8 git commands of a commit queue that pushes each write.
+ *   The setting `core.fsync` is `all`, so a power cut loses no commit. The default of git does not sync the references.
  * - `sqlite`: each change is one append to an event log of this package, with `synchronous` FULL, the default.
  * - `sqlite-normal`: the same log with `synchronous` NORMAL. A power cut can lose its last commits. A process stop cannot.
  * - `mongo`: each change is one insert in a Mongo 7 replica set of one member, with the write concern `majority` and `j`.
@@ -163,8 +164,18 @@ export interface WriterResult {
   readonly starts: number;
   /** The resident memory of the writer at its end, in bytes. */
   readonly rss: number;
-  /** The time from the first write to the last acknowledgement, in ms. */
-  readonly wallMs: number;
+  /** The time of the start of the first write, in ms of the clock of the computer. */
+  readonly startedAt: number;
+  /** The time of the last acknowledgement, in ms of the clock of the computer. */
+  readonly endedAt: number;
+}
+
+/**
+ * This function gives the time of a run of writers in ms: from the first write of the first writer to the last
+ * acknowledgement of the last writer. The time of one writer is shorter when the writers do not overlap fully.
+ */
+export function wallOf(results: readonly Pick<WriterResult, "startedAt" | "endedAt">[]): number {
+  return Math.max(...results.map((each) => each.endedAt)) - Math.min(...results.map((each) => each.startedAt));
 }
 
 /** The facts of the latencies of a list of writes. */

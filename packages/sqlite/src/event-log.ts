@@ -7,11 +7,12 @@
  *
  * @packageDocumentation
  */
-import type { SqlConnection } from "./connection.ts";
+import type { SqlConnection, SqlStatement } from "./connection.ts";
 import { migrate, SCHEMA_VERSIONS_TABLE } from "./migrate.ts";
 import { isInTransaction } from "./probe.ts";
 import { parseFunction, type Parse } from "./schema.ts";
 import { inOperationSpan } from "./trace.ts";
+import { isPlainName } from "./sql-name.ts";
 import { transaction, type Nested } from "./transaction.ts";
 
 /** The fields that the log reads from each event. The log keeps the full event as JSON. */
@@ -83,7 +84,7 @@ export interface PruneOptions {
   readonly at?: string | undefined;
 }
 
-/** The record of one prune. The log keeps a record of each prune, also of a prune that removed no event. */
+/** The record of one prune. The log keeps a record of each prune, also of the first prune that removed no event. */
 export interface PruneRecord {
   /** This number is the order of the record. The first record has the number 1. */
   readonly n: number;
@@ -106,6 +107,15 @@ export interface PruneRecord {
    * stopped the prune, or when the event at the head is in the range.
    */
   readonly complete: boolean;
+}
+
+/** The result of a prune: its record, and the reason of a prune that is not complete. */
+export interface Pruned extends PruneRecord {
+  /**
+   * This value tells why the prune is not complete. With `limit`, the range has more events that a next prune can remove.
+   * With `head`, only the event at the head is in the range, and no prune removes it. A complete prune has no value.
+   */
+  readonly stop?: "limit" | "head" | undefined;
 }
 
 /** The options of a redaction. */
@@ -148,7 +158,8 @@ export interface EventLog<E extends LogRecord> {
   head(): number;
   /**
    * This function appends one event. An event that the log has already changes nothing. `accept` gets only an event with
-   * a new id, before the write. The default `accept` accepts each event.
+   * a new id, before the write. The default `accept` accepts each event. The log does not give the event to the `parse` of
+   * its options. Thus parse an event from outside before its append, because a read throws for an event that is not valid.
    */
   append<P = never>(event: E, accept?: Accept<E, P>): Appended<E, P>;
   /** This function does `append` for each event, in one transaction, and gives the result of each event in order. */
@@ -170,8 +181,11 @@ export interface EventLog<E extends LogRecord> {
    * - The prune raises the low-water time of its types. A complete prune raises it to `through`. A prune that is not
    *   complete raises the low-water time of each type to the latest time of an event that it removed.
    * - The prune removes a redacted event in its range too.
+   * - A prune that removes no event, and that repeats the last prune, writes nothing. It gives the record of the last prune.
+   *
+   * To prune in small steps, give a `limit`, and repeat the prune while the result has the `stop` `limit`.
    */
-  prune(options: PruneOptions): PruneRecord;
+  prune(options: PruneOptions): Pruned;
   /** This function gives the record of each prune, in order. */
   prunes(): PruneRecord[];
   /**
@@ -184,14 +198,24 @@ export interface EventLog<E extends LogRecord> {
    * its id, its type, its time and its position. A read does not give it, and an append of its id gives `redacted`.
    *
    * The function gives the redaction, or `undefined` when the log does not have the id. A second redaction of an event
-   * changes nothing and gives the first redaction. The write uses the pragma `secure_delete`, so the file keeps no copy
-   * of the old body. A WAL file can keep a copy until a checkpoint: do a checkpoint with the mode `TRUNCATE` after it.
+   * changes nothing and gives the first redaction.
+   *
+   * The log turns the pragma `secure_delete` on for its connection. Thus its writes leave no old body in the free space of
+   * the file. Two places can keep a copy of the body:
+   *
+   * - The database file and its WAL file keep it until a checkpoint. Do a checkpoint with the mode `TRUNCATE` after the
+   *   redaction. When its result has `busy`, a different connection held the files. Then do the checkpoint again later.
+   * - A file that a connection wrote with `secure_delete` off can have it in its free space. Version 0.10.11 and earlier
+   *   of this package wrote such files. Do `eraseFreeSpace` one time after the redaction.
+   *
+   * The snapshot of a fold and each copy of the file also keep the data. Do `clear` on the snapshot.
    */
   redact(id: string, options: RedactOptions): Redaction | undefined;
   /** This function gives each redacted event, in the order of the log. */
   redactions(): Redaction[];
   /**
-   * This function makes a broken log usable again. It throws a `BrokenLogError` when the rollback of the failed write did
+   * This function makes a broken log usable again. A failed call breaks the log only after it gave an event to `accept` or
+   * started to write. The function throws a `BrokenLogError` when the rollback of the failed write did
    * not end, and then the log stays broken. After it, the caller replays the log, so its state is equal to the file again.
    */
   recover(): void;
@@ -268,17 +292,17 @@ export interface EventLogOptions<E> {
  */
 export function logSteps(table: string): readonly string[] {
   return [
-    `CREATE TABLE ${table} (
+    `CREATE TABLE "${table}" (
        seq INTEGER PRIMARY KEY,
        id TEXT NOT NULL UNIQUE,
        at TEXT NOT NULL,
        type TEXT NOT NULL,
        body TEXT NOT NULL
      ) STRICT`,
-    `CREATE INDEX ${table}_type ON ${table} (type, seq)`,
-    `ALTER TABLE ${table} ADD COLUMN redacted TEXT`,
-    `CREATE INDEX ${table}_redacted ON ${table} (type) WHERE redacted IS NOT NULL`,
-    `CREATE TABLE ${table}_prunes (
+    `CREATE INDEX "${table}_type" ON "${table}" (type, seq)`,
+    `ALTER TABLE "${table}" ADD COLUMN redacted TEXT`,
+    `CREATE INDEX "${table}_redacted" ON "${table}" (type) WHERE redacted IS NOT NULL`,
+    `CREATE TABLE "${table}_prunes" (
        n INTEGER PRIMARY KEY,
        at TEXT NOT NULL,
        types TEXT,
@@ -289,7 +313,7 @@ export function logSteps(table: string): readonly string[] {
        head INTEGER NOT NULL,
        complete INTEGER NOT NULL
      ) STRICT`,
-    `CREATE TABLE ${table}_low_water (
+    `CREATE TABLE "${table}_low_water" (
        every INTEGER NOT NULL,
        type TEXT NOT NULL,
        at TEXT NOT NULL,
@@ -304,19 +328,22 @@ export const EVENT_LOG_SCHEMA_VERSION: number = logSteps("events").length;
 /** The default name of the table of a log. */
 export const DEFAULT_TABLE = "events";
 
+/** The highest count of types that gets a query for each type. A longer list gets one query that reads each event of the range. */
+const TYPE_QUERIES = 8;
+
 /** The count of rows in one page of a read. */
 const READ_ROWS = 500;
 
 /** This function throws when a name cannot be the table of a log. The salvage of a log uses it too. */
 export function checkTable(table: string): void {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table) || table.toLowerCase().startsWith("sqlite_") || table === SCHEMA_VERSIONS_TABLE) {
+  if (!isPlainName(table) || table.toLowerCase() === SCHEMA_VERSIONS_TABLE.toLowerCase()) {
     throw new RangeError(`The table of a log must be a name of letters, digits and underscores, and not ${SCHEMA_VERSIONS_TABLE} or sqlite_*, not ${JSON.stringify(table)}.`);
   }
 }
 
 /** This function throws when a value is not a whole number at or above a lowest value. */
 function checkWhole(what: string, value: number, lowest: number): void {
-  if (!Number.isInteger(value) || value < lowest) throw new RangeError(`${what} must be a whole number of ${String(lowest)} or more, not ${String(value)}.`);
+  if (!Number.isSafeInteger(value) || value < lowest) throw new RangeError(`${what} must be a whole number of ${String(lowest)} or more, not ${String(value)}.`);
 }
 
 /** This function throws when a value is not a text that is not empty. */
@@ -414,6 +441,9 @@ interface PruneGroup {
  *
  * The log also keeps the tables `<table>_prunes` and `<table>_low_water`. Do not give a table of the app such a name.
  *
+ * The log turns the pragma `secure_delete` on for the main database of the connection, and it stays on. SQLite then writes
+ * zeros over each removed row, also in the tables of the app. A delete of many rows thus writes more pages.
+ *
  * @param db - The connection. Set its pragmas with `openDatabase`.
  * @param options - The parse of the events, the table, the equality of events and the behavior in a transaction of the caller.
  */
@@ -426,34 +456,74 @@ export function eventLog<E extends LogRecord>(db: SqlConnection, options: EventL
 
 /** This function makes the log object on a table with a current schema. `openEventLog` uses it too. */
 export function attach<E extends LogRecord>(db: SqlConnection, table: string, parse: (value: unknown) => E, equal: Equal<E> | undefined, nested: Nested): EventLog<E> & RestorableLog {
-  const insert = db.prepare(`INSERT INTO ${table} (id, at, type, body) VALUES (?, ?, ?, ?)`);
-  const byId = db.prepare(`SELECT seq, id, at, type, body, redacted FROM ${table} WHERE id = ?`);
-  const readPage = db.prepare(`SELECT seq, body FROM ${table} WHERE seq > ? AND (? IS NULL OR type IN (SELECT value FROM json_each(?))) AND redacted IS NULL ORDER BY seq LIMIT ?`);
-  const headSql = `SELECT COALESCE(MAX(seq), 0) AS head FROM ${table}`;
-  const lowWaterOf = db.prepare(`SELECT at FROM ${table}_low_water WHERE (every = 1 OR (every = 0 AND type = ?)) AND at >= ? ORDER BY at DESC LIMIT 1`);
+  // SQLite moves rows between pages when a page is full, and a move with secure_delete off leaves the old bytes in free
+  // space. A redaction cannot find such a copy. Thus the setting is on for each write of the log, not only for a redaction.
+  db.exec("PRAGMA main.secure_delete = ON");
+  const insert = db.prepare(`INSERT INTO "${table}" (id, at, type, body) VALUES (?, ?, ?, ?)`);
+  const byId = db.prepare(`SELECT seq, id, at, type, body, redacted FROM "${table}" WHERE id = ?`);
+  const readPage = db.prepare(`SELECT seq, body FROM "${table}" WHERE seq > ? AND (? IS NULL OR type IN (SELECT value FROM json_each(?))) AND redacted IS NULL ORDER BY seq LIMIT ?`);
+  /**
+   * This function gives one query for each type, and SQLite merges them in the order of the log. Each query reads only the
+   * events of its type on the index (type, seq). Thus the cost does not grow with the events of the other types.
+   */
+  const byType = (columns: string, count: number, where: string): string =>
+    `${Array.from({ length: count }, () => `SELECT ${columns} FROM "${table}" INDEXED BY "${table}_type" WHERE type = ? AND ${where}`).join(" UNION ALL ")} ORDER BY seq LIMIT ?`;
+  /** The statements of the reads with types, by the count of types. */
+  const typePages = new Map<number, SqlStatement>();
+  const typePage = (count: number): SqlStatement => {
+    const ready = typePages.get(count) ?? db.prepare(byType("seq, body", count, "seq > ? AND redacted IS NULL"));
+    typePages.set(count, ready);
+    return ready;
+  };
+  const headSql = `SELECT COALESCE(MAX(seq), 0) AS head FROM "${table}"`;
+  const lowWaterOf = db.prepare(`SELECT at FROM "${table}_low_water" WHERE (every = 1 OR (every = 0 AND type = ?)) AND at >= ? ORDER BY at DESC LIMIT 1`);
   // The range of a prune: a time, then the list of types two times, or NULL two times for each type
   const range = `at <= ? AND (? IS NULL OR type IN (SELECT value FROM json_each(?)))`;
   // The prune keeps the event at the head: SQLite then gives the next event the position after the head, so the head does
   // not go down and the log gives no position two times. The parameter after the range is the head.
-  const removable = `SELECT seq, type, at FROM ${table} WHERE ${range} AND seq < ? ORDER BY seq LIMIT ?`;
-  const pruneGroups = db.prepare(`SELECT type, count(*) AS n, max(at) AS at, min(seq) AS first, max(seq) AS last FROM (${removable}) GROUP BY type ORDER BY type`);
-  const pruneRows = db.prepare(`DELETE FROM ${table} WHERE seq IN (SELECT seq FROM (${removable}))`);
-  const leftInRange = db.prepare(`SELECT 1 AS one FROM ${table} WHERE ${range} LIMIT 1`);
-  const raiseLowWater = db.prepare(`INSERT INTO ${table}_low_water (every, type, at) VALUES (?, ?, ?) ON CONFLICT (every, type) DO UPDATE SET at = max(at, excluded.at)`);
-  const insertPrune = db.prepare(`INSERT INTO ${table}_prunes (at, types, through, count, first, last, head, complete) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-  const redactRow = db.prepare(`UPDATE ${table} SET body = ?, redacted = ? WHERE seq = ?`);
-  /** The error of a failed write. A broken log refuses each call until `recover`. */
-  let broken: unknown;
+  const removable = `SELECT seq, type, at FROM "${table}" WHERE ${range} AND seq < ? ORDER BY seq LIMIT ?`;
+  const groupsOf = (rows: string): string => `SELECT type, count(*) AS n, max(at) AS at, min(seq) AS first, max(seq) AS last FROM (${rows}) GROUP BY type ORDER BY type`;
+  const nextInRange = `SELECT 1 AS one FROM "${table}" WHERE ${range} AND seq > ? AND seq < ? LIMIT 1`;
+  const lastPrune = `SELECT n, at, types, through, count, first, last, head, complete FROM "${table}_prunes" ORDER BY n DESC LIMIT 1`;
+  const raiseLowWater = db.prepare(`INSERT INTO "${table}_low_water" (every, type, at) VALUES (?, ?, ?) ON CONFLICT (every, type) DO UPDATE SET at = max(at, excluded.at)`);
+  const insertPrune = db.prepare(`INSERT INTO "${table}_prunes" (at, types, through, count, first, last, head, complete) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  const redactRow = db.prepare(`UPDATE "${table}" SET body = ?, redacted = ? WHERE seq = ?`);
+  /** The error of a failed write. A broken log refuses each call until `recover`. A thrown value can be `undefined`, thus it is in an object. */
+  let broken: { readonly error: unknown } | undefined;
   /** The error of a rollback that did not end. A log with this error cannot recover. */
-  let stuck: unknown;
-  /** This value is true when the failed write was a savepoint. Then the transaction of the caller stays open after the rollback. */
-  let brokenInSavepoint = false;
+  let stuck: { readonly error: unknown } | undefined;
+  /** This value is true when the transaction of the failed write was open after its rollback. */
+  let leftOpen = false;
+  /** This value is true when the call gave an event to `accept` or started a write. Only such a call can break the log. */
+  let touched = false;
+  /** This value is true after the first write that SQLite did not refuse. */
+  let writable = false;
   const onRollbackError = (error: unknown): void => {
-    stuck = error;
+    stuck = { error };
   };
+  const isStuck = (): boolean => stuck !== undefined || (leftOpen && isInTransaction(db));
 
   function guard(): void {
-    if (broken !== undefined) throw new BrokenLogError("The log is broken by an earlier error. Open it again and replay it.", stuck !== undefined, broken);
+    if (broken === undefined) return;
+    const isOver = isStuck();
+    throw new BrokenLogError(`The log is broken by an earlier error. ${isOver ? "Open it again" : "Call recover()"} and replay it.`, isOver, broken.error);
+  }
+
+  /**
+   * This function comes before each `accept` and each write. SQLite starts a transaction on a read-only database with no
+   * error. Thus the first call does a write with no row, and the log refuses the event before `accept` gets it.
+   */
+  function touch(): void {
+    if (!writable) {
+      try {
+        db.exec(`DELETE FROM "${table}" WHERE 0`);
+      } catch (error) {
+        if (!/readonly/i.test(error instanceof Error ? error.message : "")) throw error;
+        throw new Error(`The log ${table} is open for reading only, so it takes no write.`, { cause: error });
+      }
+      writable = true;
+    }
+    touched = true;
   }
 
   function decode(row: { seq: number; body: string }): E {
@@ -476,6 +546,7 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     }
     const low = lowWaterOf.get(event.type, event.at) as { at: string } | undefined;
     if (low !== undefined) return { kind: "pruned", lowWater: low.at };
+    touch();
     const problem = accept?.(event);
     if (problem !== undefined) return { kind: "refused", problem };
     const result = insert.run(event.id, event.at, event.type, body);
@@ -486,17 +557,47 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     return (db.prepare(headSql).get() as { head: number }).head;
   }
 
-  function pruneRange(options: PruneOptions, at: string): PruneRecord {
-    const { through, types } = options;
-    const scope = types === undefined ? null : JSON.stringify(types);
-    const limit = options.limit ?? -1;
+  /** This function removes the rows of a prune, and gives a group for each type of the removed events. */
+  function removeRange(types: readonly string[] | undefined, scope: string | null, through: string, head: number, limit: number): PruneGroup[] {
+    const perType = types !== undefined && types.length <= TYPE_QUERIES;
+    const groups = (
+      perType
+        ? db.prepare(groupsOf(byType("seq, type, at", types.length, "at <= ? AND seq < ?"))).all(...types.flatMap((type) => [type, through, head]), limit)
+        : db.prepare(groupsOf(removable)).all(through, scope, scope, head, limit)
+    ) as PruneGroup[];
+    if (groups.length === 0) return groups;
+    touch();
+    // The first and the last position of each group give the delete the same rows, with no second search for the limit
+    if (perType) {
+      const remove = db.prepare(`DELETE FROM "${table}" INDEXED BY "${table}_type" WHERE type = ? AND at <= ? AND seq BETWEEN ? AND ?`);
+      for (const group of groups) remove.run(group.type, through, group.first, group.last);
+    } else {
+      const first = Math.min(...groups.map((group) => group.first));
+      const last = Math.max(...groups.map((group) => group.last));
+      db.prepare(`DELETE FROM "${table}" WHERE ${range} AND seq BETWEEN ? AND ?`).run(through, scope, scope, first, last);
+    }
+    return groups;
+  }
+
+  /** This function tells why a prune is not complete. It gives `undefined` when the range has no event after the prune. */
+  function stopOf(types: readonly string[] | undefined, scope: string | null, through: string, head: number, last: number, isFull: boolean): Pruned["stop"] {
+    // Only a prune that removed as many events as its limit can leave an event before the head
+    if (isFull) {
+      const perType = types !== undefined && types.length <= TYPE_QUERIES;
+      const next = perType
+        ? db.prepare(byType("seq", types.length, "at <= ? AND seq > ? AND seq < ?")).get(...types.flatMap((type) => [type, through, last, head]), 1)
+        : db.prepare(nextInRange).get(through, scope, scope, last, head);
+      if (next !== undefined) return "limit";
+    }
+    return db.prepare(`SELECT 1 AS one FROM "${table}" WHERE ${range} AND seq = ?`).get(through, scope, scope, head) === undefined ? undefined : "head";
+  }
+
+  function pruneRange(options: PruneOptions, at: string): Pruned {
+    const { through } = options;
+    const types = options.types === undefined ? undefined : [...new Set(options.types)];
+    const scope = options.types === undefined ? null : JSON.stringify(options.types);
     const head = headNow();
-    const groups = pruneGroups.all(through, scope, scope, head, limit) as PruneGroup[];
-    pruneRows.run(through, scope, scope, head, limit);
-    const complete = leftInRange.get(through, scope, scope) === undefined;
-    if (!complete) for (const group of groups) raiseLowWater.run(0, group.type, group.at);
-    else if (types === undefined) raiseLowWater.run(1, "", through);
-    else for (const type of new Set(types)) raiseLowWater.run(0, type, through);
+    const groups = removeRange(types, scope, through, head, options.limit ?? -1);
     let count = 0;
     let first: number | undefined;
     let last: number | undefined;
@@ -505,31 +606,47 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
       first = first === undefined ? group.first : Math.min(first, group.first);
       last = last === undefined ? group.last : Math.max(last, group.last);
     }
+    const stop = stopOf(types, scope, through, head, last ?? 0, count === options.limit);
+    const complete = stop === undefined;
+    if (count === 0) {
+      // A loop of prunes can repeat a prune that removes nothing. The record of the first one is sufficient.
+      const row = db.prepare(lastPrune).get() as PruneRow | undefined;
+      if (row?.count === 0 && row.types === scope && row.through === through && row.head === head && row.complete === Number(complete)) {
+        return { ...pruneRecordOf(row), stop };
+      }
+    }
+    touch();
+    if (!complete) for (const group of groups) raiseLowWater.run(0, group.type, group.at);
+    else if (types === undefined) raiseLowWater.run(1, "", through);
+    else for (const type of types) raiseLowWater.run(0, type, through);
     const written = insertPrune.run(at, scope, through, count, first ?? null, last ?? null, head, complete ? 1 : 0);
-    return { n: Number(written.lastInsertRowid), at, types: types === undefined ? undefined : [...types], through, count, first, last, head, complete };
+    return { n: Number(written.lastInsertRowid), at, types: options.types === undefined ? undefined : [...options.types], through, count, first, last, head, complete, stop };
   }
 
   function redactOne(id: string, reason: string, at: string): Redaction | undefined {
     const row = byId.get(id) as FullRow | undefined;
     if (row === undefined) return undefined;
     if (row.redacted !== null) return redactionOf(row, row.redacted);
+    touch();
     const stub: Stub = { reason, at };
     const body = JSON.stringify(stub);
-    // With secure_delete, SQLite writes zeros over the space of the old body. Thus the file keeps no copy of it.
-    const setting = db.prepare("PRAGMA secure_delete").get() as { secure_delete?: number | bigint } | undefined;
+    // With secure_delete, SQLite writes zeros over the space of the old body. The app can have turned the setting off.
+    const setting = db.prepare("PRAGMA main.secure_delete").get() as { secure_delete?: number | bigint } | undefined;
     const before = Number(setting?.secure_delete ?? 0);
-    db.exec("PRAGMA secure_delete = 1");
+    // A pragma with no schema changes each attached database too
+    db.exec("PRAGMA main.secure_delete = 1");
     try {
       redactRow.run(body, at, row.seq);
     } finally {
       // The values are 0 (off), 1 (on) and 2 (fast). The function sets the value of the connection again.
-      db.exec(`PRAGMA secure_delete = ${String(before === 1 || before === 2 ? before : 0)}`);
+      db.exec(`PRAGMA main.secure_delete = ${String(before === 1 || before === 2 ? before : 0)}`);
     }
     return redactionOf({ ...row, body }, at);
   }
 
   function restoreRedactions(redactions: readonly Redaction[]): void {
-    const insertStub = db.prepare(`INSERT INTO ${table} (id, at, type, body, redacted) VALUES (?, ?, ?, ?, ?)`);
+    touch();
+    const insertStub = db.prepare(`INSERT INTO "${table}" (id, at, type, body, redacted) VALUES (?, ?, ?, ?, ?)`);
     for (const { id, at, type, reason, redactedAt } of redactions) {
       if (redactOne(id, reason, redactedAt) !== undefined) continue;
       const stub: Stub = { reason, at: redactedAt };
@@ -538,15 +655,16 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
   }
 
   function restoreErasures({ prunes, lowWaters }: Erasures): number {
+    touch();
     for (const { type, at } of lowWaters) raiseLowWater.run(type === undefined ? 1 : 0, type ?? "", at);
     // Two prunes in one millisecond can have equal records. Thus the restore counts the equal records that the log had before.
     const had = new Map<string, number>();
-    for (const row of db.prepare(`SELECT at, types, through, count, first, last, head, complete FROM ${table}_prunes`).all() as object[]) {
+    for (const row of db.prepare(`SELECT at, types, through, count, first, last, head, complete FROM "${table}_prunes"`).all() as object[]) {
       const key = JSON.stringify(Object.values(row));
       had.set(key, (had.get(key) ?? 0) + 1);
     }
-    const used = db.prepare(`SELECT 1 AS one FROM ${table}_prunes WHERE n = ?`);
-    const insertRecord = db.prepare(`INSERT INTO ${table}_prunes (n, at, types, through, count, first, last, head, complete) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const used = db.prepare(`SELECT 1 AS one FROM "${table}_prunes" WHERE n = ?`);
+    const insertRecord = db.prepare(`INSERT INTO "${table}_prunes" (n, at, types, through, count, first, last, head, complete) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     let written = 0;
     for (const { n, at, types, through, count, first, last, head, complete } of prunes) {
       // A complete prune gives its time to its types. Thus the records replace low-water times that are not readable.
@@ -562,24 +680,18 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     return written;
   }
 
-  /** This function does the work in one transaction or one savepoint. A failure after the start breaks the log. */
+  /** This function does the work in one transaction or one savepoint. A failure after the first `touch` breaks the log. */
   function inTransaction<T>(work: () => T): T {
     guard();
     const savepoint = nested === "savepoint" && isInTransaction(db);
-    let began = false;
+    touched = false;
     try {
-      return transaction(
-        db,
-        () => {
-          began = true;
-          return work();
-        },
-        { onRollbackError, nested },
-      );
+      return transaction(db, work, { onRollbackError, nested });
     } catch (error) {
-      if (began) {
-        broken = error;
-        brokenInSavepoint = savepoint;
+      if (touched || stuck !== undefined) {
+        broken = { error };
+        // A savepoint leaves the transaction of the caller open. Its rollback ended all the same.
+        leftOpen = !savepoint && isInTransaction(db);
       }
       throw error;
     }
@@ -590,14 +702,20 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     const after = options.after ?? 0;
     checkWhole("The position after", after, 0);
     if (options.limit !== undefined) checkWhole("The limit of a read", options.limit, 1);
-    const types = options.types === undefined ? null : JSON.stringify(options.types);
+    const list = options.types === undefined ? undefined : [...new Set(options.types)];
+    if (list?.length === 0) return;
+    const types = list === undefined ? null : JSON.stringify(list);
+    const page = (from: number, size: number): { seq: number; body: string }[] =>
+      (list === undefined || list.length > TYPE_QUERIES
+        ? readPage.all(from, types, types, size)
+        : typePage(list.length).all(...list.flatMap((type) => [type, from]), size)) as { seq: number; body: string }[];
     // The read takes pages of rows with all(), not iterate(). On Node.js 22.13, a garbage collection during an iterate()
     // can finalize the statement of the iterator, and the read then stops with ERR_INVALID_STATE.
     let last = after;
     let left = options.limit ?? Number.POSITIVE_INFINITY;
     while (left > 0) {
       const size = Math.min(READ_ROWS, left);
-      const rows = readPage.all(last, types, types, size) as { seq: number; body: string }[];
+      const rows = page(last, size);
       for (const row of rows) {
         last = row.seq;
         left--;
@@ -634,20 +752,17 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     count() {
       guard();
       // The partial index of the redacted events gives their count with no read of the table
-      const sql = `SELECT (SELECT count(*) FROM ${table}) - (SELECT count(*) FROM ${table} WHERE redacted IS NOT NULL) AS n`;
+      const sql = `SELECT (SELECT count(*) FROM "${table}") - (SELECT count(*) FROM "${table}" WHERE redacted IS NOT NULL) AS n`;
       return (db.prepare(sql).get() as { n: number }).n;
     },
     counts() {
       guard();
-      const rows = db.prepare(`SELECT type, count(*) AS n FROM ${table} GROUP BY type ORDER BY type`).all() as { type: string; n: number }[];
-      const redacted = db.prepare(`SELECT type, count(*) AS n FROM ${table} WHERE redacted IS NOT NULL GROUP BY type`).all() as { type: string; n: number }[];
-      const less = new Map(redacted.map((row) => [row.type, row.n]));
-      const counts = new Map<string, number>();
-      for (const row of rows) {
-        const n = row.n - (less.get(row.type) ?? 0);
-        if (n > 0) counts.set(row.type, n);
-      }
-      return counts;
+      // One statement reads one state of the file, also when a different connection writes at the same time
+      const sql = `SELECT total.type AS type, total.n - COALESCE(less.n, 0) AS n
+        FROM (SELECT type, count(*) AS n FROM "${table}" GROUP BY type) AS total
+        LEFT JOIN (SELECT type, count(*) AS n FROM "${table}" WHERE redacted IS NOT NULL GROUP BY type) AS less ON less.type = total.type
+        WHERE total.n > COALESCE(less.n, 0) ORDER BY total.type`;
+      return new Map((db.prepare(sql).all() as { type: string; n: number }[]).map((row) => [row.type, row.n]));
     },
     prune(options) {
       checkPrune(options);
@@ -660,12 +775,12 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     },
     prunes() {
       guard();
-      const rows = db.prepare(`SELECT n, at, types, through, count, first, last, head, complete FROM ${table}_prunes ORDER BY n`).all() as PruneRow[];
+      const rows = db.prepare(`SELECT n, at, types, through, count, first, last, head, complete FROM "${table}_prunes" ORDER BY n`).all() as PruneRow[];
       return rows.map(pruneRecordOf);
     },
     lowWater(type) {
       guard();
-      const sql = `SELECT max(at) AS at FROM ${table}_low_water WHERE every = 1 OR (every = 0 AND type = ?)`;
+      const sql = `SELECT max(at) AS at FROM "${table}_low_water" WHERE every = 1 OR (every = 0 AND type = ?)`;
       return (db.prepare(sql).get(type) as { at: string | null }).at ?? undefined;
     },
     redact(id, options) {
@@ -681,14 +796,12 @@ export function attach<E extends LogRecord>(db: SqlConnection, table: string, pa
     },
     redactions() {
       guard();
-      const rows = db.prepare(`SELECT seq, id, at, type, body, redacted FROM ${table} WHERE redacted IS NOT NULL ORDER BY seq`).all() as FullRow[];
+      const rows = db.prepare(`SELECT seq, id, at, type, body, redacted FROM "${table}" WHERE redacted IS NOT NULL ORDER BY seq`).all() as FullRow[];
       return rows.map((row) => redactionOf(row, row.redacted ?? ""));
     },
     recover() {
       if (broken === undefined) return;
-      if (stuck !== undefined || (!brokenInSavepoint && isInTransaction(db))) {
-        throw new BrokenLogError("The rollback of the failed write did not end. Open the log again and replay it.", true, stuck ?? broken);
-      }
+      if (isStuck()) throw new BrokenLogError("The rollback of the failed write did not end. Open the log again and replay it.", true, (stuck ?? broken).error);
       broken = undefined;
     },
     [RESTORE]: {

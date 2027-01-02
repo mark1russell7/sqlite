@@ -17,7 +17,9 @@ export {
   type ColumnDefinitions,
   type MigrateOptions,
   type Migrated,
+  type ForeignKeysOffStep,
   type Migration,
+  type MigrationStep,
   type Newer,
 } from "./migrate.ts";
 export { ensureProjection, type Projected, type ProjectionOptions } from "./projection.ts";
@@ -44,6 +46,7 @@ export {
   type LogRecord,
   type PruneOptions,
   type PruneRecord,
+  type Pruned,
   type ReadOptions,
   type RedactOptions,
   type Redaction,
@@ -53,6 +56,7 @@ export { SchemaError, type Parse, type StandardIssue, type StandardResult, type 
 export { wasmConnection, type WasmConnection, type WasmDatabase, type WasmModule, type WasmStatement } from "./wasm.ts";
 export { checkpoint, setAutocheckpoint, type AutocheckpointDatabase, type CheckpointDatabase, type CheckpointMode, type Checkpointed } from "./checkpoint.ts";
 export { clearDatabase, type ClearOptions } from "./clear.ts";
+export { eraseFreeSpace } from "./erase.ts";
 export {
   statementFacts,
   traceConnection,

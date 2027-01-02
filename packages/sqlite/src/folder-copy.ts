@@ -8,55 +8,83 @@
  *
  * @packageDocumentation
  */
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { errorMessage } from "@mark1russell7/text";
+import { existsSync, mkdirSync, readdirSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { openDatabase } from "./database.ts";
-import { sqliteFault } from "./faults.ts";
+import { sqliteFault, systemCode } from "./faults.ts";
 import type { DatabaseFacts, FolderTelemetry } from "./folder-facts.ts";
-import { checkIntegrity, IntegrityError, messageOf, snapshot } from "./recovery.ts";
+import { withReadDescriptor } from "./read-descriptor.ts";
+import { checkIntegrity, IntegrityError, snapshot } from "./recovery.ts";
 import { readTransaction } from "./transaction.ts";
 
 /** The first bytes of each SQLite database that has a page. */
 const MAGIC = Buffer.from("SQLite format 3\0", "latin1");
 
-/** The time in milliseconds that a copy waits for the lock of a different connection, when the options give none. */
+/** The time in milliseconds that a copy or a check waits for the lock of a different connection, when the options give none. */
 export const COPY_BUSY_TIMEOUT_MS: number = 10_000;
 
 /** The options of `checkDatabases`. */
 export interface CheckDatabasesOptions {
+  /** This value is the time in milliseconds that the work on one database waits for a lock. The default is 10000. */
+  readonly busyTimeoutMs?: number | undefined;
   /** This value gives telemetry to the check of the folder and of each database. The default is no telemetry. */
   readonly telemetry?: FolderTelemetry | undefined;
 }
 
-/** The options of `copyDatabases`. */
-export interface CopyDatabasesOptions extends CheckDatabasesOptions {
-  /** This value is the time in milliseconds that the copy of one database waits for a lock. The default is 10000. */
-  readonly busyTimeoutMs?: number | undefined;
-}
+/** The options of `copyDatabases`. They are the options of `checkDatabases`. */
+export type CopyDatabasesOptions = CheckDatabasesOptions;
 
 /** The telemetry of a call with no telemetry: it does the work. */
 export const NO_TELEMETRY: FolderTelemetry = { folder: (_operation, work) => work(), database: (_operation, work) => work() };
 
-/** This function tells if a file starts with the first bytes of a SQLite database. */
+/** This function tells if a file starts with the first bytes of a SQLite database. It keeps the locks of this process. */
 export function isDatabase(path: string): boolean {
-  const file = openSync(path, "r");
-  try {
+  return withReadDescriptor(path, (file) => {
     const head = Buffer.alloc(MAGIC.length);
     return readSync(file, head, 0, head.length, 0) === head.length && head.equals(MAGIC);
-  } finally {
-    closeSync(file);
+  });
+}
+
+/** The kind of a file. `gone` is a file that is not there any more, and `no-read` is a file that this process cannot read. */
+export type FileKind = "database" | "file" | "gone" | "no-read";
+
+/** This function gives the kind of a file from its first bytes. It throws no error. */
+export function fileKind(path: string): FileKind {
+  try {
+    return isDatabase(path) ? "database" : "file";
+  } catch (error) {
+    return systemCode(error) === "ENOENT" ? "gone" : "no-read";
   }
 }
+
+/** The ends of the names of the files that SQLite reads together with a database. */
+export const COMPANIONS = ["-wal", "-shm", "-journal"] as const;
+
+/**
+ * This function gives the first name in a folder that stops the copy of a database. Such a name is the name of the
+ * database or of its WAL, SHM or journal file. SQLite plays an old WAL or journal file into the new copy.
+ */
+export function nameInUse(folder: string, name: string): string | undefined {
+  return ["", ...COMPANIONS].map((end) => name + end).find((file) => existsSync(join(folder, file)));
+}
+
+/** This function gives the error for a name that is in use in the target. */
+export const inUse = (name: string, to: string): Error => new Error(`The file ${name} is already in ${to}. Give an empty folder, because the copy replaces no file.`);
 
 /**
  * This function gives the names of the SQLite databases at the top of a folder, in alphabetical sequence. It reads the
  * first bytes of each file, so the name of a file does not matter. It follows no link, and it gives no empty file.
+ * A file that this process cannot read is in the list, because it can be a database. `databaseFacts` tells its problem.
+ *
+ * A connection of this process to one of the files keeps its locks. But a worker thread can lose its locks
+ * when it opens such a file during the call. So open no file of the folder in a worker thread in that time.
  *
  * @param folder - The path of the folder.
  */
 export function databaseNames(folder: string): string[] {
   return readdirSync(folder, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && isDatabase(join(folder, entry.name)))
+    .filter((entry) => entry.isFile() && ["database", "no-read"].includes(fileKind(join(folder, entry.name))))
     .map((entry) => entry.name)
     .sort();
 }
@@ -75,12 +103,13 @@ export function databaseNames(folder: string): string[] {
  *
  * @param folder - The path of the folder.
  * @param name - The name of the file in the folder.
+ * @param options - The wait for a lock. A database that stays locked has the fault `busy`, and it can be a good file.
  */
-export function databaseFacts(folder: string, name: string): DatabaseFacts {
+export function databaseFacts(folder: string, name: string, options: Pick<CheckDatabasesOptions, "busyTimeoutMs"> = {}): DatabaseFacts {
   const path = join(folder, name);
   const bytes = statSync(path).size;
   try {
-    const db = openDatabase(path, { readOnly: true });
+    const db = openDatabase(path, { readOnly: true, busyTimeoutMs: options.busyTimeoutMs ?? COPY_BUSY_TIMEOUT_MS });
     try {
       return readTransaction(db, () => {
         const integrity = checkIntegrity(db);
@@ -103,20 +132,28 @@ export function databaseFacts(folder: string, name: string): DatabaseFacts {
       db.close();
     }
   } catch (error) {
-    return { name, bytes, problem: messageOf(error), fault: sqliteFault(error)?.kind ?? null, rows: {} };
+    return { name, bytes, problem: errorMessage(error), fault: sqliteFault(error)?.kind ?? null, rows: {} };
   }
 }
 
 /**
  * This function gives the facts of each database at the top of a folder. Use it on the computer that gets a copy.
- * Compare the facts with the facts of `copyDatabases`.
+ * Compare the facts with the facts of `copyDatabases`. A file that goes away during the check has no record. A file that
+ * this process cannot read has a record with a problem.
  *
  * @param folder - The path of the folder.
- * @param options - The telemetry of the check.
+ * @param options - The wait for a lock and the telemetry of the check.
  */
 export function checkDatabases(folder: string, options: CheckDatabasesOptions = {}): DatabaseFacts[] {
   const telemetry = options.telemetry ?? NO_TELEMETRY;
-  return telemetry.folder("check", () => databaseNames(folder).map((name) => telemetry.database("check", () => databaseFacts(folder, name))));
+  return telemetry.folder("check", () => databaseNames(folder).flatMap((name) => {
+    try {
+      return [telemetry.database("check", () => databaseFacts(folder, name, options))];
+    } catch (error) {
+      if (systemCode(error) === "ENOENT") return [];
+      throw error;
+    }
+  }));
 }
 
 /**
@@ -127,8 +164,10 @@ export function checkDatabases(folder: string, options: CheckDatabasesOptions = 
  * - The function makes the target folder with owner-only rights. A folder that is there keeps its rights.
  * - Each copy has owner-only rights from its first byte. Windows does not use these rights.
  * - The function replaces no file. It throws before the first copy when the target has a file with the name of a database.
+ *   An old `-wal`, `-shm` or `-journal` file of such a name also stops it.
  * - A copy that fails stops the function. The error names the database, and its cause is the error of SQLite. The copies
  *   from before stay in the target.
+ * - A file that this process cannot read has a record with a problem, and the other databases get their copies.
  *
  * The function is synchronous. It holds the event loop for the time of all copies, so start it in a program of its own.
  *
@@ -143,10 +182,18 @@ export function copyDatabases(from: string, to: string, options: CopyDatabasesOp
   return telemetry.folder("copy", () => {
     const names = databaseNames(from);
     mkdirSync(to, { recursive: true, mode: 0o700 });
-    const there = names.find((name) => existsSync(join(to, name)));
-    if (there !== undefined) throw new Error(`The file ${there} is already in ${to}. Give an empty folder, because the copy replaces no file.`);
+    for (const name of names) {
+      const there = nameInUse(to, name);
+      if (there !== undefined) throw inUse(there, to);
+    }
     return names.map((name) =>
       telemetry.database("copy", () => {
+        // Nobody knows if this file is a database, so it does not stop the copies of the databases. When SQLite can open it,
+        // it is a database, and it gets its copy.
+        if (fileKind(join(from, name)) === "no-read") {
+          const facts = databaseFacts(from, name, { busyTimeoutMs });
+          if (facts.problem !== null) return facts;
+        }
         try {
           const db = openDatabase(join(from, name), { readOnly: true, busyTimeoutMs });
           try {
@@ -155,7 +202,7 @@ export function copyDatabases(from: string, to: string, options: CopyDatabasesOp
             db.close();
           }
         } catch (error) {
-          throw new Error(`The copy of ${name} failed: ${messageOf(error)}`, { cause: error });
+          throw new Error(`The copy of ${name} failed: ${errorMessage(error)}`, { cause: error });
         }
         return databaseFacts(to, name);
       }),

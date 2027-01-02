@@ -5,17 +5,13 @@
  */
 import type { SqlConnection } from "./connection.ts";
 import { isInTransaction } from "./probe.ts";
+import { dropAll } from "./sql-name.ts";
 import { transaction } from "./transaction.ts";
 
 /** The options of `clearDatabase`. */
 export interface ClearOptions {
   /** This value makes the file small again after the drop (`VACUUM`). The default is true. */
   readonly vacuum?: boolean | undefined;
-}
-
-/** The name of an object of the schema, in the quotes of SQL. */
-function quoted(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`;
 }
 
 /**
@@ -35,20 +31,16 @@ export function clearDatabase(db: SqlConnection, options: ClearOptions = {}): st
   if (isInTransaction(db)) throw new Error("The clear of a database cannot run in a transaction. Run it after the transaction.");
   const row = db.prepare("PRAGMA foreign_keys").get() as { foreign_keys?: unknown } | undefined;
   const foreignKeys = Number(row?.foreign_keys ?? 0) !== 0;
-  const objects = db
-    .prepare("SELECT type, name FROM sqlite_schema WHERE type IN ('view', 'table') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")
-    .all() as { type: string; name: string }[];
-  // A view can name a table, so the views go first
-  const order = [...objects.filter((o) => o.type === "view"), ...objects.filter((o) => o.type === "table")];
+  let names: string[] = [];
   if (foreignKeys) db.exec("PRAGMA foreign_keys = OFF");
   try {
     transaction(db, () => {
-      for (const o of order) db.exec(`DROP ${o.type === "view" ? "VIEW" : "TABLE"} IF EXISTS ${quoted(o.name)}`);
+      names = dropAll(db);
       db.exec("PRAGMA user_version = 0");
     });
   } finally {
     if (foreignKeys) db.exec("PRAGMA foreign_keys = ON");
   }
   if (options.vacuum ?? true) db.exec("VACUUM");
-  return order.map((o) => o.name);
+  return names;
 }

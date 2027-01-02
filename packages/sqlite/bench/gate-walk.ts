@@ -6,7 +6,7 @@
  *
  * - The programs are the scripts that the workflow of the gate starts, also through a script of a `package.json` or
  *   through an action of the repository.
- * - {@link closureOf} walks their imports, also into the packages of the workspace. It reads a file of `dist` as its
+ * - {@link closureOf} walks their imports, also into the packages of the workspace. It reads a file of `build` as its
  *   source in `src`. A type import does not run, thus the walk leaves it out.
  * - A string that names a file of the repository makes that file an input: a fixture, or the program of a child process.
  * - The lock file is an input when it changes a package that the walked files import or name in a string.
@@ -32,8 +32,6 @@ export interface Gate {
   readonly files?: readonly string[];
   /** The start of each walked path that can start the gate. Without it, each walked file can. */
   readonly within?: readonly string[];
-  /** The tools of the root `package.json` that make the measured code, for example the compiler of a build. */
-  readonly tools?: readonly string[];
   /** With false, a change of the lock file does not start the gate. */
   readonly lock?: boolean;
 }
@@ -152,10 +150,10 @@ function installsOf(members: readonly Member[], owner: string): ReadonlySet<stri
 
 const isFile = (root: string, path: string): boolean => !path.startsWith("..") && statSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true;
 
-/** This function gives the file of a path in the repository, or undefined. A built file is its source, because git does not hold `dist`. */
+/** This function gives the file of a path in the repository, or undefined. A built file is its source, because git does not hold `build`. */
 function sourceOf(root: string, path: string): string | undefined {
   if (path.split("/").includes("node_modules")) return undefined;
-  const source = path.replace(/(^|\/)dist\//, "$1src/");
+  const source = path.replace(/(^|\/)build\//, "$1src/");
   const typed = [".ts", ".tsx"].map((end) => source.replace(/\.js$/, () => end));
   const names = source === path ? [path, ...typed] : typed;
   return [...names, source.replace(/\.mjs$/, ".mts")].find((name) => (source === path || name !== path) && isFile(root, name));
@@ -265,9 +263,7 @@ export function inputsOf(root: string, gate: Gate, table: Table): Inputs {
   if (starts.length === 0) throw new Error(`The gate ${gate.id} has no program.`);
   const { files, npm } = closureOf(root, starts, table);
   const walked = files.filter((file) => gate.within === undefined || gate.within.some((start) => file.startsWith(start)));
-  const packages = new Map(npm);
-  if (gate.tools !== undefined) packages.set(".", sorted(new Set([...(npm.get(".") ?? []), ...gate.tools])));
-  return { files: sorted(new Set([...walked, ...(gate.files ?? []), ...actions, gate.workflow])), npm: gate.lock === false ? new Map() : packages };
+  return { files: sorted(new Set([...walked, ...(gate.files ?? []), ...actions, gate.workflow])), npm: gate.lock === false ? new Map() : npm };
 }
 
 /** The part of a lock file that this module reads. */

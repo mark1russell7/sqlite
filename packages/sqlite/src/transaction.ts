@@ -7,6 +7,8 @@
  */
 import type { SqlConnection } from "./connection.ts";
 import { isInTransaction } from "./probe.ts";
+import { quoted } from "./sql-name.ts";
+import { refusePromise } from "./thenable.ts";
 import { inTransactionSpan, type TransactionFacts } from "./trace.ts";
 
 /** The part of a connection that a transaction uses. A test can give a fake. */
@@ -47,11 +49,6 @@ const NESTED: readonly Nested[] = ["refuse", "savepoint"];
 
 /** The number of the next savepoint. Each savepoint gets its own name. */
 let nextSavepoint = 1;
-
-/** This function tells if a value is a promise or a different thenable. */
-function isThenable(value: unknown): boolean {
-  return (typeof value === "object" || typeof value === "function") && value !== null && typeof (value as { then?: unknown }).then === "function";
-}
 
 /**
  * This function does the work in one write transaction, and gives the result of the work.
@@ -137,7 +134,8 @@ export type SyncedTransactionDatabase = Pick<SqlConnection, "exec" | "prepare" |
  * In WAL mode with `synchronous` NORMAL, a commit does not sync the WAL file. A power cut or a crash of the system can
  * lose the commits after the last checkpoint, and the file stays good. This function sets `synchronous` FULL for its
  * commit, and sets the earlier value again at the end. Thus a connection keeps the low cost of NORMAL for most writes,
- * and syncs only the writes that must stay. The sync of the WAL file also keeps each earlier commit of the file.
+ * and syncs only the writes that must stay. The sync of the WAL file also keeps each earlier commit of the file. The
+ * function sets and restores the setting of each attached database too.
  *
  * A connection with FULL or EXTRA needs no change. The rules of `transaction` apply: the commit, the rollback after an
  * error, the synchronous work and the dry run. A call in a transaction in progress throws, also with `nested:
@@ -154,16 +152,19 @@ export function syncedTransaction<T>(db: SyncedTransactionDatabase, work: () => 
 /** This function is the body of `syncedTransaction`. */
 function syncedBody<T>(db: SyncedTransactionDatabase, work: () => T, options: TransactionOptions): T {
   if (isInTransaction(db)) throw new Error("A synced transaction needs its own commit, so it cannot start in a transaction in progress.");
-  const row = db.prepare("PRAGMA synchronous").get() as { readonly synchronous?: number | bigint } | undefined;
+  // Each database of the connection has its own setting. The database of temporary tables has no file to sync.
+  const names = (db.prepare("SELECT name FROM pragma_database_list WHERE name <> 'temp'").all() as { readonly name: string }[]).map((row) => quoted(row.name));
   // The values are 0 OFF, 1 NORMAL, 2 FULL and 3 EXTRA.
-  const earlier = Number(row?.synchronous ?? FULL);
-  if (earlier >= FULL) return run(db, "BEGIN IMMEDIATE", work, options);
-  db.exec(`PRAGMA synchronous = ${String(FULL)}`);
-  return restoreAfter(
-    () => db.exec(`PRAGMA synchronous = ${String(earlier)}`),
-    () => run(db, "BEGIN IMMEDIATE", work, options),
-    options,
-  );
+  const earlier = names
+    .map((name) => ({ name, value: Number((db.prepare(`PRAGMA ${name}.synchronous`).get() as { readonly synchronous?: number | bigint } | undefined)?.synchronous ?? FULL) }))
+    .filter(({ value }) => value < FULL);
+  const set = (value: (before: number) => number): void => {
+    for (const database of earlier) db.exec(`PRAGMA ${database.name}.synchronous = ${String(value(database.value))}`);
+  };
+  const body = (): T => run(db, "BEGIN IMMEDIATE", work, options);
+  if (earlier.length === 0) return body();
+  set(() => FULL);
+  return restoreAfter(() => set((before) => before), body, options);
 }
 
 /**
@@ -201,9 +202,7 @@ function run<T>(db: TransactionDatabase, begin: string, work: () => T, options: 
   db.exec(begin);
   try {
     const result = work();
-    if (isThenable(result)) {
-      throw new TypeError("The work of a transaction must be synchronous. The transaction rolled back.");
-    }
+    refusePromise(result, "The work of a transaction must be synchronous. The transaction rolled back.");
     db.exec(commit ? "COMMIT" : "ROLLBACK");
     return result;
   } catch (error) {
@@ -222,9 +221,7 @@ function savepoint<T>(db: TransactionDatabase, work: () => T, commit: boolean, o
   db.exec(`SAVEPOINT ${name}`);
   try {
     const result = work();
-    if (isThenable(result)) {
-      throw new TypeError("The work of a transaction must be synchronous. The savepoint rolled back.");
-    }
+    refusePromise(result, "The work of a transaction must be synchronous. The savepoint rolled back.");
     if (!isInTransaction(db)) throw new Error("The work ended the transaction in progress, so its savepoint is gone.");
     if (!commit) db.exec(`ROLLBACK TO ${name}`);
     db.exec(`RELEASE ${name}`);

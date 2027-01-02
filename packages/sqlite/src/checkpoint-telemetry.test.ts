@@ -3,7 +3,7 @@
 // with no status, a fault of a file that is not an error, work of the worker that is not in the trace, or a path in the
 // telemetry.
 import { captureTelemetry } from "@mark1russell7/rigor-testkit/otel";
-import { context, SpanKind, SpanStatusCode } from "@opentelemetry/api";
+import { context, metrics, SpanKind, SpanStatusCode, trace, type Meter } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setAutocheckpoint } from "./checkpoint.ts";
-import { startCheckpointWorker } from "./checkpoint-worker.ts";
+import { startCheckpointWorker, type CheckpointOutcome } from "./checkpoint-worker.ts";
 import { openDatabase } from "./database.ts";
 import { CHECKPOINT_REQUEST_DURATION, checkpointTelemetry } from "./otel.ts";
 
@@ -53,6 +53,37 @@ async function durations(): Promise<{ attributes: Record<string, unknown>; count
   }
   return points;
 }
+
+describe("the metric and the spans of the telemetry of a request", () => {
+  const copied = (busy: boolean): CheckpointOutcome => ({ kind: "copied", path: "/p/secret.db", file: "secret.db", ms: 1, at: Date.now(), busy, log: 9, checkpointed: busy ? 2 : 9 });
+
+  it("records the metric when the program starts the SDK after the telemetry", async () => {
+    const early = checkpointTelemetry();
+    early.request("round").end([]);
+    metrics.setGlobalMeterProvider(capture.meterProvider);
+    try {
+      early.request("round").end([]);
+      expect(await durations()).toMatchObject([{ count: 1 }]);
+    } finally {
+      metrics.disable();
+    }
+  });
+
+  it("records the metric in the context of the span, so an exemplar has the trace", async () => {
+    const spans: (string | undefined)[] = [];
+    const meter = { createHistogram: () => ({ record: () => void spans.push(trace.getActiveSpan()?.spanContext().spanId) }) } as unknown as Meter;
+    checkpointTelemetry({ tracer, meterProvider: { getMeter: () => meter } }).request("round").end([]);
+    const [round] = byName(await capture.spans(), "checkpoint round");
+    expect(spans).toEqual([round?.spanContext().spanId]);
+  });
+
+  it("tells a copy that a different connection stopped before its end", async () => {
+    telemetry().request("round").end([copied(true), copied(false)]);
+    const spans = await capture.spans();
+    expect(byName(spans, "checkpoint round")[0]?.attributes).toMatchObject({ "sqlite.checkpoint.copied": 2, "sqlite.checkpoint.partials": 1 });
+    expect(byName(spans, "checkpoint round file").map((span) => span.attributes["sqlite.checkpoint.partial"])).toEqual([true, false]);
+  });
+});
 
 describe("the telemetry of a request to the worker of checkpoints", () => {
   it("gives a log start an INTERNAL span in the span of the caller, a duration point and a log record in the span", async () => {

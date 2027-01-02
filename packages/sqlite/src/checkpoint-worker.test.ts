@@ -1,8 +1,11 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 import { startProcess } from "@mark1russell7/rigor-bench/fresh";
+import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Checkpointed } from "./checkpoint.ts";
 import { setAutocheckpoint } from "./checkpoint.ts";
@@ -50,8 +53,9 @@ function ports(results: Map<string, Checkpointed | Error>, wal: Set<string>, ms 
       if (result instanceof Error) throw result;
       return result;
     },
-    exists: (path) => wal.has(path),
-    list: () => ["a.sqlite", "a.sqlite-wal", "b.sqlite", "notes.txt"],
+    // Each database file is there
+    exists: (path) => !path.endsWith("-wal") || wal.has(path),
+    list: () => ["a.sqlite", "a.sqlite-wal", "b.sqlite", "events.db", "events.db-wal", "notes.txt"],
     now: () => now,
     note: (note) => notes.push(note),
   };
@@ -59,10 +63,12 @@ function ports(results: Map<string, Checkpointed | Error>, wal: Set<string>, ms 
 
 describe("the round of checkpoints", () => {
   it("checkpoints each file with a WAL file, also each database file of a folder", () => {
-    const round = ports(new Map(), new Set(["/data/main.sqlite-wal", "/data/snapshots/a.sqlite-wal"]));
-    checkpointRound(DATA, round, { behind: new Set(), faults: new Map() });
+    const round = ports(new Map(), new Set(["/data/main.sqlite-wal", "/data/snapshots/a.sqlite-wal", "/data/snapshots/events.db-wal"]));
+    // The data gives one file two times
+    checkpointRound({ ...DATA, files: [...DATA.files, "/data/main.sqlite", "/data/snapshots/a.sqlite"] }, round, { behind: new Set(), faults: new Map() });
     // A file with no WAL file gets no checkpoint, thus the worker makes no file that a store removed.
-    expect(round.done).toEqual(["/data/main.sqlite", "/data/snapshots/a.sqlite"]);
+    // The name of a database can have each end.
+    expect(round.done).toEqual(["/data/main.sqlite", "/data/snapshots/a.sqlite", "/data/snapshots/events.db"]);
     expect(round.notes).toEqual([]);
   });
 
@@ -150,6 +156,48 @@ describe("the worker of checkpoints", () => {
   it("refuses a limit that is not a whole number of 1 or more", () => {
     expect(() => startCheckpointWorker({ files: [], everyMs: 0, onNote: () => undefined })).toThrow(RangeError);
     expect(() => startCheckpointWorker({ files: [], slowMs: 1.5, onNote: () => undefined })).toThrow("slowMs");
+    // A longer time gives a timer of 1 ms
+    expect(() => startCheckpointWorker({ files: [], everyMs: 2 ** 31, onNote: () => undefined })).toThrow("everyMs must be 2147483647 or less");
+  });
+
+  it.runIf(process.platform !== "win32")("checkpoints a file with a backslash in its name", async () => {
+    const path = join(folder(), "a\\b.db");
+    const db = openDatabase(path, { autocheckpointPages: 0 });
+    db.exec("CREATE TABLE t (x)");
+    const worker = startCheckpointWorker({ files: [path], everyMs: 1_000_000, onNote: () => undefined });
+    try {
+      expect(await worker.round()).toMatchObject([{ kind: "copied", path }]);
+    } finally {
+      await worker.stop();
+      db.close();
+    }
+  });
+
+  it.each([
+    ["keepNames", { keepNames: true }],
+    ["keepNames and short names", { keepNames: true, minify: true }],
+    ["an old target", { target: "es2017" }],
+  ])("starts from a bundle with %s", { timeout: 30_000 }, async (_name, options) => {
+    const made = folder();
+    const path = join(made, "bundle.db");
+    const script = `import { startCheckpointWorker } from ${JSON.stringify(join(import.meta.dirname, "checkpoint-worker.ts"))};
+      import { DatabaseSync } from "node:sqlite";
+      const db = new DatabaseSync(${JSON.stringify(path)});
+      db.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE t (x)");
+      const worker = startCheckpointWorker({ files: [], folders: [${JSON.stringify(made)}], everyMs: 50, onNote: () => undefined, onEnd: (error) => console.log("ended " + String(error)) });
+      (async () => {
+        const round = await worker.round();
+        // The rounds of the timer also operate
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const log = await worker.startLog();
+        console.log([...round, ...log].map((one) => one.kind + (one.message ?? "")).join(" "));
+        await worker.stop();
+        db.close();
+      })();`;
+    const outfile = join(made, "bundle.mjs");
+    await build({ stdin: { contents: script, resolveDir: import.meta.dirname, loader: "ts" }, bundle: true, platform: "node", format: "esm", outfile, logLevel: "error", ...options });
+    const { stdout } = await promisify(execFile)(process.execPath, [outfile], { timeout: 20_000 });
+    expect(stdout.trim()).toBe("copied started");
   });
 
   it("checkpoints a WAL file that the writes of the main connection grow, and its stop ends it", async () => {
@@ -238,6 +286,61 @@ describe("the worker of checkpoints", () => {
     expect(exit.stdout).toBe("each worker ended\n");
   }, 70_000);
 
+  it("lets the process end with no stop, and keeps it until the reply of a request", async () => {
+    const script = [
+      `import { startCheckpointWorker } from ${JSON.stringify(new URL("./checkpoint-worker.ts", import.meta.url).href)};`,
+      "const worker = startCheckpointWorker({ files: [], onNote: () => undefined });",
+      // The wait has no timer and no other work, thus only the worker can keep the process
+      "await worker.ready;",
+      'console.log("ready");',
+      "await worker.round();",
+      'console.log("round");',
+      "await new Promise((resolve) => setTimeout(resolve, 20));",
+      "await worker.pause();",
+      'console.log("paused");',
+    ].join("\n");
+    const exit = await startProcess([process.execPath, "--no-warnings", "--experimental-strip-types", "--input-type=module", "--eval", script], { timeoutMs: 15_000, maxBuffer: 2 ** 20 });
+    expect(exit.stderr).toBe("");
+    expect(exit.stdout).toBe("ready\nround\npaused\n");
+    expect(exit).toMatchObject({ code: 0 });
+  }, 20_000);
+
+  it("keeps a WAL file with no database file, and makes no database", async () => {
+    const from = join(folder(), "app.sqlite");
+    const db = openDatabase(from, { autocheckpointPages: 0 });
+    db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t DEFAULT VALUES");
+    const lost = folder();
+    copyFileSync(`${from}-wal`, join(lost, "app.sqlite-wal"));
+    db.close();
+    const size = statSync(join(lost, "app.sqlite-wal")).size;
+    const worker = startCheckpointWorker({ files: [join(lost, "app.sqlite")], onNote: () => undefined });
+    try {
+      expect(await worker.round()).toEqual([]);
+      expect(await worker.startLog()).toEqual([]);
+    } finally {
+      await worker.stop();
+    }
+    expect(readdirSync(lost)).toEqual(["app.sqlite-wal"]);
+    expect(statSync(join(lost, "app.sqlite-wal")).size).toBe(size);
+    expect(size).toBeGreaterThan(0);
+  });
+
+  it("opens a file with the characters of a URI in its path", async () => {
+    const path = join(folder(), "a b#c%20d.sqlite");
+    const db = openDatabase(path, { autocheckpointPages: 0 });
+    db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY)");
+    const worker = startCheckpointWorker({ files: [path], onNote: () => undefined });
+    try {
+      const [outcome] = await worker.round();
+      expect(outcome).toMatchObject({ kind: "copied", busy: false });
+      expect((outcome as { log: number }).log).toBeGreaterThan(0);
+    } finally {
+      await worker.stop();
+      db.close();
+    }
+    expect(existsSync(path)).toBe(true);
+  });
+
   it("refuses a pause after the stop or the end of the worker, also when an earlier pause is open", async () => {
     const stopped = startCheckpointWorker({ files: [], onNote: () => undefined });
     await stopped.pause();
@@ -254,9 +357,9 @@ describe("the worker of checkpoints", () => {
       end = resolve;
     });
     const crashed = startCheckpointWorker({ files: [], onNote: () => undefined, onEnd: () => end() });
+    await crashed.pause();
     const thread = unref.mock.contexts[0] as Worker;
     unref.mockRestore();
-    await crashed.pause();
     await thread.terminate();
     await ended;
     await expect(crashed.pause()).rejects.toThrow("ended");

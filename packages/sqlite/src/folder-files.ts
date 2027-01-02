@@ -7,14 +7,16 @@
  *
  * @packageDocumentation
  */
+import { errorMessage } from "@mark1russell7/text";
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { openDatabase } from "./database.ts";
 import { sqliteFault, systemCode } from "./faults.ts";
-import { COPY_BUSY_TIMEOUT_MS, databaseFacts, isDatabase, NO_TELEMETRY, type CopyDatabasesOptions } from "./folder-copy.ts";
+import { COPY_BUSY_TIMEOUT_MS, databaseFacts, fileKind, inUse, nameInUse, NO_TELEMETRY, type CopyDatabasesOptions } from "./folder-copy.ts";
 import type { FileCopy, FolderCopy } from "./folder-facts.ts";
-import { messageOf, snapshot, syncFolder } from "./recovery.ts";
+import { withReadDescriptor } from "./read-descriptor.ts";
+import { snapshot, syncFolder } from "./recovery.ts";
 
 /** The count of bytes that one read of a file takes. */
 const CHUNK_BYTES = 1 << 20;
@@ -28,19 +30,18 @@ interface Entries {
   readonly skipped: readonly string[];
 }
 
-/** This function tells the kind of a file. A file that does not open is a `file`, so its copy gives the error a record. */
-function kindOf(path: string): FileCopy["kind"] {
-  try {
-    return isDatabase(path) ? "database" : "file";
-  } catch {
-    return "file";
-  }
-}
-
-/** This function reads the entries of a folder in alphabetical sequence. The copy of a database has the rows of its companions, so they are not in the lists. */
+/**
+ * This function reads the entries of a folder in alphabetical sequence. The copy of a database has the rows of its
+ * companions, so they are not in the lists. A file that went away after the read of the names is not in the lists.
+ */
 function entriesOf(folder: string): Entries {
   const all = readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
-  const files = all.filter((entry) => entry.isFile()).map(({ name }) => ({ name, kind: kindOf(join(folder, name)) }));
+  const files = all
+    .filter((entry) => entry.isFile())
+    .map(({ name }) => ({ name, found: fileKind(join(folder, name)) }))
+    .filter(({ found }) => found !== "gone")
+    // A file that does not open is a `file`, so its copy gives the error a record
+    .map(({ name, found }) => ({ name, kind: found === "database" ? ("database" as const) : ("file" as const) }));
   const databases = new Set(files.filter(({ kind }) => kind === "database").map(({ name }) => name));
   return {
     files: files.filter(({ name, kind }) => kind === "database" || !databases.has(COMPANION.exec(name)?.[1] ?? "")),
@@ -65,8 +66,7 @@ function readAt(file: number, buffer: Buffer, length: number, position: number):
  * of two states.
  */
 function copyBytes(source: string, target: string): number {
-  const input = openSync(source, "r");
-  try {
+  return withReadDescriptor(source, (input) => {
     const { size, mode } = fstatSync(input);
     // The rights of the owner stay, and no other person gets rights
     const output = openSync(target, "wx+", (mode & 0o700) | 0o600);
@@ -89,13 +89,8 @@ function copyBytes(source: string, target: string): number {
     } finally {
       closeSync(output);
     }
-  } finally {
-    closeSync(input);
-  }
+  });
 }
-
-/** This function gives the error for a name that is in use in the target. */
-const inUse = (name: string, to: string): Error => new Error(`The file ${name} is already in ${to}. Give an empty folder, because the copy replaces no file.`);
 
 /** This function removes the temporary file of a bad copy, and gives the problem. A file that stays goes into the text of the problem. */
 function withoutTemporary(path: string, problem: string): string {
@@ -103,7 +98,7 @@ function withoutTemporary(path: string, problem: string): string {
     rmSync(path, { force: true });
     return problem;
   } catch (error) {
-    return `${problem} The temporary file ${path} stays: ${messageOf(error)}`;
+    return `${problem} The temporary file ${path} stays: ${errorMessage(error)}`;
   }
 }
 
@@ -114,11 +109,12 @@ function copyOne(to: string, name: string, kind: FileCopy["kind"], write: (tempo
     const record = { ...write(temporary), name, kind, code: null };
     if (record.problem !== null) return { ...record, problem: withoutTemporary(join(to, temporary), record.problem) };
     // Two names can be one name in the target, and a different program can make a file there during the copy
-    if (existsSync(join(to, name))) throw inUse(name, to);
+    const there = kind === "database" ? nameInUse(to, name) : existsSync(join(to, name)) ? name : undefined;
+    if (there !== undefined) throw inUse(there, to);
     renameSync(join(to, temporary), join(to, name));
     return record;
   } catch (error) {
-    return { name, kind, bytes: 0, problem: withoutTemporary(join(to, temporary), messageOf(error)), fault: sqliteFault(error)?.kind ?? null, code: systemCode(error) ?? null, rows: {} };
+    return { name, kind, bytes: 0, problem: withoutTemporary(join(to, temporary), errorMessage(error)), fault: sqliteFault(error)?.kind ?? null, code: systemCode(error) ?? null, rows: {} };
   }
 }
 
@@ -132,7 +128,8 @@ function copyOne(to: string, name: string, kind: FileCopy["kind"], write: (tempo
  * - Each other file gets a copy of its bytes, also a settings file with a key. A program can append to such a file during
  *   the copy. A different change gives the record a problem.
  * - A file with a problem does not stop the function. The result is then not `ok`, and the target has no file with that name.
- * - The function replaces no file. It throws before the first copy when the target has a file with one of the names. A file
+ * - The function replaces no file. It throws before the first copy when the target has a file with one of the names. An
+ *   old `-wal`, `-shm` or `-journal` file of a database in the target also stops it. A file
  *   that gets such a name during the copy gives the record a problem.
  * - A new target folder and each copy have rights for the owner only. Windows does not use these rights.
  *
@@ -166,8 +163,10 @@ export function copyFolder(from: string, to: string, options: CopyDatabasesOptio
     const entries = entriesOf(from);
     skipped = entries.skipped;
     mkdirSync(to, { recursive: true, mode: 0o700 });
-    const there = entries.files.find(({ name }) => existsSync(join(to, name)));
-    if (there !== undefined) throw inUse(there.name, to);
+    for (const { name, kind } of entries.files) {
+      const there = kind === "database" ? nameInUse(to, name) : existsSync(join(to, name)) ? name : undefined;
+      if (there !== undefined) throw inUse(there, to);
+    }
     for (const { name, kind } of entries.files) {
       if (kind === "database") {
         // The telemetry gives back the result of the work, and its type has only the facts

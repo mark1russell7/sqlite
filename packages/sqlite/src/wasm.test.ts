@@ -118,6 +118,39 @@ describe("the members of a connection", () => {
     const module: WasmModule = sqlite3;
     expect(typeof module.capi.sqlite3_get_autocommit).toBe("function");
   });
+
+  it("keeps a bounded count of compiled statements, and a statement that left the cache stays usable", () => {
+    const real = new sqlite3.oo1.DB(":memory:", "c");
+    let open = 0;
+    let highest = 0;
+    const counted: WasmDatabase = {
+      get pointer() {
+        return real.pointer;
+      },
+      exec: (sql) => real.exec(sql),
+      prepare: (sql) => {
+        const statement = real.prepare(sql);
+        open++;
+        highest = Math.max(highest, open);
+        const finalize = statement.finalize.bind(statement);
+        statement.finalize = () => {
+          open--;
+          return finalize();
+        };
+        return statement;
+      },
+      changes: () => real.changes(),
+      close: () => real.close(),
+    };
+    const db = wasmConnection(sqlite3, counted);
+    const first = db.prepare("SELECT ? AS n");
+    for (let n = 0; n < 1000; n++) expect(db.prepare(`SELECT ${String(n)} AS n`).get()).toEqual({ n });
+    expect(highest).toBeLessThanOrEqual(101);
+    expect(first.get(7)).toEqual({ n: 7 });
+    expect(first.all(8)).toEqual([{ n: 8 }]);
+    db.close();
+    expect(open).toBe(0);
+  });
 });
 
 describePortable("SQLite in WebAssembly", open);

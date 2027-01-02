@@ -5,15 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
 import { transaction, type TransactionDatabase } from "./transaction.ts";
-
-/** This function closes the connection. It ignores the error of a connection that the test closed. */
-function closeQuietly(db: { close(): void }): void {
-  try {
-    db.close();
-  } catch {
-    // The test closed the connection
-  }
-}
+import { closeQuietly } from "../test/helpers.ts";
 
 let folder: string;
 let db: DatabaseSync;
@@ -242,5 +234,30 @@ describe("transaction with nested: savepoint", () => {
     expect(statements[0]).toMatch(/^SAVEPOINT "sqlite_savepoint_\d+"$/);
     expect(statements[1]).toBe(statements[0]?.replace("SAVEPOINT", "ROLLBACK TO"));
     expect(rollbackErrors).toEqual([new Error("rollback failed")]);
+  });
+
+  it("handles the rejection of an async work, and does not start a lazy thenable", async () => {
+    const unhandled: unknown[] = [];
+    const listener = (error: unknown): void => void unhandled.push(error);
+    process.on("unhandledRejection", listener);
+    try {
+      // eslint-disable-next-line @typescript-eslint/require-await
+      const work = async (): Promise<never> => {
+        throw new Error("late");
+      };
+      expect(() => transaction(db, work)).toThrow(TypeError);
+      transaction(db, () => {
+        expect(() => transaction(db, work, { nested: "savepoint" })).toThrow(TypeError);
+      });
+      let started = false;
+      // A query builder starts its query at the call of `then`
+      const lazy = { then: () => void (started = true) };
+      expect(() => transaction(db, () => lazy)).toThrow(TypeError);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(started).toBe(false);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", listener);
+    }
   });
 });

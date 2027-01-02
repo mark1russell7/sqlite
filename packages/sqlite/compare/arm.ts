@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { random } from "@mark1russell7/rigor-generators";
 import { median } from "@mark1russell7/rigor-statistics";
-import { type Case, type CaseFacts, isArm, isCase, recordKey, recordsOf, writeEvent } from "./shared.ts";
+import { type Case, type CaseFacts, isArm, isCase, recordKey, recordsOf, writeEvent, wallOf } from "./shared.ts";
 import { armOps, openWriter, type Place } from "./stores.ts";
 import { startWriter } from "./writers.ts";
 
@@ -77,14 +77,15 @@ const CASE_RUNS: { readonly [C in Case]: () => Promise<Timed<C>> } = {
   async concurrent() {
     const writers = whole("writers");
     const writes = whole("writer-writes");
-    const all = Array.from({ length: writers }, (_, k) => startWriter(place, { writer: k + 1, writes, run }));
+    const all = Array.from({ length: writers }, (_, k) => startWriter(place, { writer: k + 1, writes, run, barrier: true }));
+    // Each writer has its store open before the first write of a writer
+    await Promise.all(all.map((each) => each.ready));
+    for (const each of all) each.go();
     const results = (await Promise.all(all.map((each) => each.done))).filter((each) => each !== undefined);
     const samples = results.flatMap((each) => each.ms);
     const error = results.find((each) => each.error !== "")?.error ?? "";
     if (samples.length === 0) throw new Error(`No write of the ${String(writers)} writers of ${arm} worked: ${error}`);
-    // The time counts from the first write to the last acknowledgement of the slowest writer, not from the starts
-    const wallMs = Math.max(...results.map((each) => each.wallMs));
-    return { ms: wallMs / samples.length, facts: { samples, writers, writes: writers * writes, errors: writers * writes - samples.length, error } };
+    return { ms: wallOf(results) / samples.length, facts: { samples, writers, writes: writers * writes, errors: writers * writes - samples.length, error } };
   },
 
   async history() {

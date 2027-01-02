@@ -6,6 +6,7 @@ import { random } from "@mark1russell7/rigor-generators";
 import { median } from "@mark1russell7/rigor-statistics";
 import type { CrashFacts } from "./shared.ts";
 import { armOps, type MongoServer, type Place } from "./stores.ts";
+import { ended } from "./stops.ts";
 import { type Running, startWriter } from "./writers.ts";
 
 /** This function waits for a time. */
@@ -14,10 +15,10 @@ async function sleep(ms: number): Promise<void> {
 }
 
 /** This function waits until a writer has `n` acknowledged writes, or throws when the writer stops first. */
-async function untilAcks(running: Running, n: number, timeoutMs = 600_000): Promise<void> {
+export async function untilAcks(running: Pick<Running, "acks"> & { readonly child: Pick<Running["child"], "exitCode" | "signalCode"> }, n: number, timeoutMs = 600_000): Promise<void> {
   const end = Date.now() + timeoutMs;
   while (running.acks.length < n) {
-    if (running.child.exitCode !== null) throw new Error(`The writer stopped after ${String(running.acks.length)} writes, before ${String(n)}.`);
+    if (ended(running.child)) throw new Error(`The writer stopped after ${String(running.acks.length)} writes, before ${String(n)}.`);
     if (Date.now() > end) throw new Error(`The writer made ${String(running.acks.length)} writes in ${String(timeoutMs)} ms, not ${String(n)}.`);
     await sleep(5);
   }

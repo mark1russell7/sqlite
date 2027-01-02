@@ -38,11 +38,14 @@ export interface WasmConnection extends SqlConnection {
   close(): void;
 }
 
+/** The highest count of compiled statements that a connection keeps. The cache needs a bound, because a program can make SQL texts with no end. */
+const KEPT_STATEMENTS = 100;
+
 /**
  * This function gives a `SqlConnection` over a database of SQLite in WebAssembly, for example `@sqlite.org/sqlite-wasm`.
  *
- * The connection keeps one compiled statement for each SQL text. Thus a log that prepares a statement for each read does
- * not compile it again. Each call steps its statement to the end, or to the first row for `get`, and then resets it. So a
+ * The connection keeps the compiled statements of the last 100 SQL texts. Thus a log that prepares a statement for each read
+ * does not compile it again. A statement of an older text stays usable: its next call compiles it again. Each call steps its statement to the end, or to the first row for `get`, and then resets it. So a
  * kept statement is not in the middle of a result at any time, and `iterate` gives an array.
  *
  * @param sqlite3 - The module that `sqlite3InitModule` gives.
@@ -51,12 +54,17 @@ export interface WasmConnection extends SqlConnection {
 export function wasmConnection(sqlite3: WasmModule, db: WasmDatabase): WasmConnection {
   const compiled = new Map<string, WasmStatement>();
 
-  /** This function gives the compiled statement of a SQL text, and compiles it at the first use. */
+  /** This function gives the compiled statement of a SQL text. It compiles the text when the cache does not have it. */
   const compile = (sql: string): WasmStatement => {
-    const kept = compiled.get(sql);
-    if (kept !== undefined) return kept;
-    const statement = db.prepare(sql);
+    const statement = compiled.get(sql) ?? db.prepare(sql);
+    // The map keeps the order of its entries, so the text with the oldest use is the first one
+    compiled.delete(sql);
     compiled.set(sql, statement);
+    if (compiled.size > KEPT_STATEMENTS) {
+      const [oldest] = compiled;
+      compiled.delete(oldest![0]);
+      oldest![1].finalize();
+    }
     return statement;
   };
 
@@ -79,15 +87,18 @@ export function wasmConnection(sqlite3: WasmModule, db: WasmDatabase): WasmConne
     });
 
   const prepare = (sql: string): SqlStatement => {
-    const statement = compile(sql);
+    compile(sql);
     return {
-      get: (...parameters) => bound(statement, parameters, () => (statement.step() ? statement.get({}) : undefined)),
-      all: (...parameters) => rows(statement, parameters),
+      get: (...parameters) => {
+        const statement = compile(sql);
+        return bound(statement, parameters, () => (statement.step() ? statement.get({}) : undefined));
+      },
+      all: (...parameters) => rows(compile(sql), parameters),
       run: (...parameters): SqlChanges => {
-        rows(statement, parameters);
+        rows(compile(sql), parameters);
         return { changes: db.changes(), lastInsertRowid: sqlite3.capi.sqlite3_last_insert_rowid(db.pointer) };
       },
-      iterate: (...parameters) => rows(statement, parameters),
+      iterate: (...parameters) => rows(compile(sql), parameters),
     };
   };
 

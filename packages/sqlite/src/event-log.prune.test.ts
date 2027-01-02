@@ -250,6 +250,17 @@ describe("redact", () => {
     db.close();
   });
 
+  it("does not change the secure_delete setting of an attached database", () => {
+    const db = openDatabase(":memory:");
+    const log = eventLog(db, { parse });
+    log.append(note("a", 1));
+    db.exec("ATTACH ':memory:' AS other; PRAGMA other.secure_delete = 0");
+    log.redact("a", { reason: "erase" });
+    expect(db.prepare("PRAGMA other.secure_delete").get()).toEqual({ secure_delete: 0 });
+    expect(db.prepare("PRAGMA main.secure_delete").get()).toEqual({ secure_delete: 1 });
+    db.close();
+  });
+
   it("removes a redacted event in the range of a prune", () => {
     const log = open();
     log.appendAll([note("a", 1), note("b", 2), note("c", 3)]);

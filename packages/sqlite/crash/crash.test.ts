@@ -14,6 +14,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { type Stop, type StopPlan, type StopSignal, stopPlan } from "@mark1russell7/rigor-chaos";
 import { type StopRun, type StopRunOptions, countStops, runToStop } from "@mark1russell7/rigor-testkit/stop";
+import { errorMessage } from "@mark1russell7/text";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkIntegrity, openDatabase, openEventLog, schemaVersion } from "../src/index.ts";
 import { type Scenario, type ScenarioArgs, crashEvent, markTime, parseCrashEvent, writerLines } from "./shared.ts";
@@ -21,8 +22,7 @@ import { type Scenario, type ScenarioArgs, crashEvent, markTime, parseCrashEvent
 const WRITER = fileURLToPath(new URL("./writer.ts", import.meta.url));
 // Node.js 22 strips the types of TypeScript only with this flag
 const NODE_FLAGS = Number(process.versions.node.split(".")[0]) >= 23 ? [] : ["--experimental-strip-types"];
-// On Windows, SIGTERM ends a process at once, as SIGKILL does
-const SIGNALS: readonly StopSignal[] = process.platform === "win32" ? ["SIGKILL"] : ["SIGKILL", "SIGTERM"];
+const SIGNALS: readonly StopSignal[] = ["SIGKILL", "SIGTERM"];
 /** The count of the seeded points of each plan, between its edges. */
 const DRAWS = 12;
 const RUN_MS = 60_000;
@@ -33,10 +33,6 @@ type Facts = Record<string, unknown>;
 
 function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function record(entry: Facts): void {
@@ -204,8 +200,8 @@ async function runCase<S extends Scenario>(test: Case<S>): Promise<StopRun[]> {
       record({ ...entry, facts, after, pass: true });
       runs.push(run);
     } catch (error) {
-      record({ ...entry, pass: false, problem: messageOf(error) });
-      throw new Error(`${test.scenario}: the stop ${JSON.stringify(stop)} after the point "${String(run.lastLabel)}": ${messageOf(error)}${outputOf(run)}`, {
+      record({ ...entry, pass: false, problem: errorMessage(error) });
+      throw new Error(`${test.scenario}: the stop ${JSON.stringify(stop)} after the point "${String(run.lastLabel)}": ${errorMessage(error)}${outputOf(run)}`, {
         cause: error,
       });
     } finally {

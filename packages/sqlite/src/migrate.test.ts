@@ -4,16 +4,8 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database.ts";
-import { addMissingColumns, migrate, SCHEMA_VERSIONS_TABLE, schemaVersion, tableColumns, userVersion, type Migration } from "./migrate.ts";
-
-/** This function closes the connection. It ignores the error of a connection that the test closed. */
-function closeQuietly(db: { close(): void }): void {
-  try {
-    db.close();
-  } catch {
-    // The test closed the connection
-  }
-}
+import { addMissingColumns, migrate, SCHEMA_VERSIONS_TABLE, schemaVersion, tableColumns, userVersion, type Migration, type MigrationStep } from "./migrate.ts";
+import { closeQuietly } from "../test/helpers.ts";
 
 let folder: string;
 let file: string;
@@ -102,6 +94,63 @@ describe("migrate", () => {
     expect(migrate(racing, steps)).toEqual({ from: 0, to: 2 });
     expect(raced).toBe(true);
     expect(tables(second)).toEqual(["a", "b"]);
+  });
+});
+
+describe("a step with the foreign keys off", () => {
+  const PARENT = "CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT); CREATE TABLE notes (id TEXT PRIMARY KEY, folder TEXT REFERENCES folders (id) ON DELETE CASCADE)";
+  const REBUILD = "CREATE TABLE folders_new (id TEXT PRIMARY KEY, name TEXT NOT NULL); INSERT INTO folders_new SELECT id, name FROM folders; DROP TABLE folders; ALTER TABLE folders_new RENAME TO folders";
+  const enforced = (db: DatabaseSync): number => (db.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number }).foreign_keys;
+  const notes = (db: DatabaseSync): unknown[] => db.prepare("SELECT id, folder FROM notes").all().map((row) => ({ ...row }));
+  const filled = (): DatabaseSync => {
+    const db = connect();
+    migrate(db, [PARENT]);
+    db.exec("INSERT INTO folders VALUES ('f', 'one'); INSERT INTO notes VALUES ('n', 'f')");
+    return db;
+  };
+
+  it("rebuilds a parent table, and keeps the rows of its child tables", () => {
+    for (const run of [REBUILD, (db: DatabaseSync): void => db.exec(REBUILD)]) {
+      const db = filled();
+      expect(migrate(db, [PARENT, { foreignKeys: "off", run }])).toEqual({ from: 1, to: 2 });
+      expect(notes(db)).toEqual([{ id: "n", folder: "f" }]);
+      expect(enforced(db)).toBe(1);
+      expect(() => db.exec("INSERT INTO notes VALUES ('m', 'gone')")).toThrow(/FOREIGN KEY/);
+      db.close();
+      rmSync(file);
+    }
+  });
+
+  it("rolls back a step that leaves a row with no parent, and sets the foreign keys on again", () => {
+    const db = filled();
+    const step = { foreignKeys: "off", run: `${REBUILD}; DELETE FROM folders` } as const;
+    expect(() => migrate(db, [PARENT, step])).toThrow("The step 2 of the database leaves 1 row that breaks a foreign key, first in the table notes. The step rolled back.");
+    expect(userVersion(db)).toBe(1);
+    expect(notes(db)).toEqual([{ id: "n", folder: "f" }]);
+    expect(enforced(db)).toBe(1);
+  });
+
+  it("keeps a connection with the foreign keys off as it is, and refuses a different value", () => {
+    const db = filled();
+    db.exec("PRAGMA foreign_keys = OFF");
+    migrate(db, [PARENT, { foreignKeys: "off", run: `${REBUILD}; DELETE FROM folders` }]);
+    expect(enforced(db)).toBe(0);
+    expect(() => migrate(db, [PARENT, REBUILD, { foreignKeys: "on" as "off", run: "SELECT 1" }])).toThrow(RangeError);
+  });
+
+  it("gives the next step its own transaction when a second connection did the step", () => {
+    const db = filled();
+    const second = connect();
+    const steps: MigrationStep<DatabaseSync>[] = [PARENT, { foreignKeys: "off", run: REBUILD }, "CREATE TABLE tags (id TEXT)"];
+    // The second connection migrates after the first one reads the version and before it starts the transaction.
+    const exec = db.exec.bind(db);
+    db.exec = (sql) => {
+      if (sql === "PRAGMA foreign_keys = OFF") migrate(second, steps);
+      exec(sql);
+    };
+    expect(migrate(db, steps)).toEqual({ from: 1, to: 3 });
+    expect(notes(db)).toEqual([{ id: "n", folder: "f" }]);
+    expect(enforced(db)).toBe(1);
   });
 });
 
