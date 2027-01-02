@@ -158,6 +158,36 @@ describe("ensureProjection", () => {
     expect(deferred()).toBe(0);
   });
 
+  it("refuses a rebuild that deletes or changes rows out of the part through a foreign key", () => {
+    db.exec("PRAGMA foreign_keys = ON");
+    const schema = "CREATE TABLE docs (id TEXT PRIMARY KEY)";
+    const options = { version: 1, part: "index", tables: ["docs"] };
+    for (const action of ["CASCADE", "SET NULL", "SET DEFAULT"]) {
+      // The first rebuild makes the table, thus no row can go.
+      db.exec(`CREATE TABLE notes (id TEXT, doc TEXT REFERENCES Docs (id) ON DELETE ${action})`);
+      expect(ensureProjection(db, schema, options).rebuilt).toBe(true);
+      db.exec("INSERT INTO docs VALUES ('d'); INSERT INTO notes VALUES ('n', 'd')");
+      expect(() => ensureProjection(db, schema, { ...options, version: 2 }), action).toThrow(`The table notes refers to the table docs of the projection with ON DELETE ${action}`);
+      expect({ ...db.prepare("SELECT id, doc FROM notes").get() }).toEqual({ id: "n", doc: "d" });
+      expect(schemaVersion(db, "index")).toBe(1);
+      // With the foreign keys off, a drop does no action.
+      db.exec("PRAGMA foreign_keys = OFF");
+      expect(ensureProjection(db, schema, { ...options, version: 2 }).rebuilt).toBe(true);
+      expect(rows("notes")).toBe(1);
+      db.exec("DROP TABLE notes; DROP TABLE docs; DROP TABLE schema_versions; PRAGMA foreign_keys = ON");
+    }
+  });
+
+  it("rebuilds tables of a part that refer to each other with ON DELETE CASCADE", () => {
+    db.exec("PRAGMA foreign_keys = ON");
+    const schema = "CREATE TABLE docs (id TEXT PRIMARY KEY); CREATE TABLE chunks (doc TEXT REFERENCES docs (id) ON DELETE CASCADE)";
+    const options = { version: 1, part: "index", tables: ["DOCS", "chunks"] };
+    ensureProjection(db, schema, options);
+    db.exec("INSERT INTO docs VALUES ('d'); INSERT INTO chunks VALUES ('d')");
+    expect(ensureProjection(db, schema, { ...options, version: 2 }).rebuilt).toBe(true);
+    expect(rows("chunks")).toBe(0);
+  });
+
   it("refuses a bad version, a part without tables and a bad table name", () => {
     expect(() => ensureProjection(db, SCHEMA_1, { version: 0 })).toThrow(RangeError);
     expect(() => ensureProjection(db, SCHEMA_1, { version: 1.5 })).toThrow(RangeError);

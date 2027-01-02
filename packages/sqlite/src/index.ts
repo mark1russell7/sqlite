@@ -9,7 +9,7 @@
  */
 import type { DatabaseSync } from "node:sqlite";
 import type { SqlConnection } from "./connection.ts";
-import type { Migration as AnyMigration } from "./migrate.ts";
+import type { ForeignKeysOffStep as AnyForeignKeysOffStep, Migration as AnyMigration, MigrationStep as AnyMigrationStep } from "./migrate.ts";
 import type { ProjectionOptions as AnyProjectionOptions } from "./projection.ts";
 
 export type { SqlChanges, SqlConnection, SqlStatement, SqlValue } from "./connection.ts";
@@ -152,6 +152,12 @@ export { SQLITE_FAULT_ACTIONS, sqliteFault, type SqliteFault, type SqliteFaultAc
  * this entry, the default is `DatabaseSync`.
  */
 export type Migration<D extends SqlConnection = DatabaseSync> = AnyMigration<D>;
+
+/** A step of a schema that needs the foreign keys off, for example the rebuild of a parent table. */
+export type ForeignKeysOffStep<D extends SqlConnection = DatabaseSync> = AnyForeignKeysOffStep<D>;
+
+/** One entry of the list of `migrate`: a plain step, or a step that needs the foreign keys off. */
+export type MigrationStep<D extends SqlConnection = DatabaseSync> = AnyMigrationStep<D>;
 
 /** The options of `ensureProjection`. `D` is the type of the connection. In this entry, the default is `DatabaseSync`. */
 export type ProjectionOptions<D extends SqlConnection = DatabaseSync> = AnyProjectionOptions<D>;

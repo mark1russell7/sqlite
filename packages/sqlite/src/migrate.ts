@@ -14,6 +14,25 @@ import { transaction } from "./transaction.ts";
  */
 export type Migration<D extends SqlConnection = SqlConnection> = string | ((db: D) => void);
 
+/**
+ * A step that needs the foreign keys off, for example the rebuild of a table that other tables refer to. In a transaction,
+ * `PRAGMA foreign_keys` has no effect. The `DROP TABLE` of an old table in a plain step does the actions of the foreign
+ * keys. Thus `ON DELETE CASCADE` deletes the rows of the child tables.
+ *
+ * `migrate` sets the foreign keys off before the transaction of this step, and sets the earlier value again after it.
+ * Before the commit, it does `PRAGMA foreign_key_check`. A row that breaks a foreign key rolls the step back. On a
+ * connection that does not enforce foreign keys, `migrate` does not do that check.
+ */
+export interface ForeignKeysOffStep<D extends SqlConnection = SqlConnection> {
+  /** This value is always `off`. */
+  readonly foreignKeys: "off";
+  /** This value is the change of the step: SQL statements, or a function that changes the database. */
+  readonly run: Migration<D>;
+}
+
+/** One entry of the list of `migrate`: a plain step, or a step that needs the foreign keys off. */
+export type MigrationStep<D extends SqlConnection = SqlConnection> = Migration<D> | ForeignKeysOffStep<D>;
+
 /** The table that keeps the version of each named part of a file. `migrate` makes it at the first step of a part. */
 export const SCHEMA_VERSIONS_TABLE = "schema_versions";
 
@@ -100,17 +119,23 @@ export function setSchemaVersion(db: SqlConnection, part: string | undefined, ve
  * the same time. A file with more steps than `migrations` is from a newer version of the app. Then the function throws,
  * or with `newer: "keep"` it does no step.
  *
+ * A step that rebuilds a table with child tables needs the form `{ foreignKeys: "off", run }`. Without it, the drop of the
+ * old table does the `ON DELETE` actions of each child table.
+ *
  * @param db - The connection.
  * @param migrations - The steps of the schema. Do not change a step that a file can have: add a new step.
  * @param options - The part of the file, the name of the database in the errors, and the behavior with a newer file.
  */
-export function migrate<D extends SqlConnection>(db: D, migrations: readonly Migration<D>[], options: MigrateOptions = {}): Migrated {
+export function migrate<D extends SqlConnection>(db: D, migrations: readonly MigrationStep<D>[], options: MigrateOptions = {}): Migrated {
   const part = options.part;
   checkPart(part);
   const name = options.name ?? (part === undefined ? "database" : `part ${part}`);
   const newer = options.newer ?? "throw";
   if (!NEWER.includes(newer)) throw new RangeError(`The value of newer must be one of ${NEWER.join(", ")}, not ${String(newer)}.`);
   const known = migrations.length;
+  for (const step of migrations) {
+    if (typeof step === "object" && step.foreignKeys !== "off") throw new RangeError(`The value of foreignKeys must be off, not ${String(step.foreignKeys)}.`);
+  }
   /** This function tells if a version is newer than the steps, and throws for such a version unless `newer` is `keep`. */
   const isNewer = (version: number): boolean => {
     if (version <= known) return false;
@@ -121,17 +146,45 @@ export function migrate<D extends SqlConnection>(db: D, migrations: readonly Mig
   if (isNewer(from)) return { from, to: from };
   let version = from;
   while (version < known) {
-    version = transaction(db, () => {
-      const current = schemaVersion(db, part);
-      if (isNewer(current) || current === known) return current;
-      const step = migrations[current] as Migration<D>;
-      if (typeof step === "string") db.exec(step);
-      else step(db);
-      setSchemaVersion(db, part, current + 1);
-      return current + 1;
-    });
+    const at = version;
+    const step = migrations[at] as MigrationStep<D>;
+    const off = typeof step === "object";
+    const change = off ? step.run : step;
+    const work = (check: () => void): number =>
+      transaction(db, () => {
+        const current = schemaVersion(db, part);
+        // A different process did this step. The loop then does the next one.
+        if (isNewer(current) || current !== at) return current;
+        if (typeof change === "string") db.exec(change);
+        else change(db);
+        check();
+        setSchemaVersion(db, part, at + 1);
+        return at + 1;
+      });
+    version = off ? withoutForeignKeys(db, `The step ${String(at + 1)} of the ${name}`, work) : work(() => undefined);
   }
   return { from, to: version };
+}
+
+/**
+ * This function does the work with the foreign keys off, and sets the earlier value again at the end. The check throws
+ * when a row of the file breaks a foreign key. A connection that did not enforce the foreign keys has no check.
+ */
+function withoutForeignKeys(db: SqlConnection, what: string, work: (check: () => void) => number): number {
+  const { foreign_keys: enforced } = db.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number };
+  if (enforced === 0) return work(() => undefined);
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    return work(() => {
+      const broken = db.prepare("SELECT \"table\" AS name FROM pragma_foreign_key_check").all() as { name: string }[];
+      const first = broken[0];
+      if (first === undefined) return;
+      const count = broken.length === 1 ? "1 row that breaks" : `${String(broken.length)} rows that break`;
+      throw new Error(`${what} leaves ${count} a foreign key, first in the table ${first.name}. The step rolled back.`);
+    });
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
 }
 
 /**

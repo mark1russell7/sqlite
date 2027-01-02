@@ -46,6 +46,7 @@ CREATE TABLE ${ROWS} (
 
 // The table of a write in chunks: the new rows before the swap, and the old rows after it. A file of 0.4 does not have
 // it, thus the open makes it. The reads of 0.4 do not read it.
+// The row 0 is the mark of a write in progress: its part is the id of the write. Each other write and each clear removes it.
 const NEXT_SCHEMA = `CREATE TABLE IF NOT EXISTS ${NEXT} (n INTEGER PRIMARY KEY, part TEXT NOT NULL, value TEXT NOT NULL)`;
 
 /** The position of a snapshot in its log: the position of the last event of the fold, and the id of that event. */
@@ -119,7 +120,10 @@ export interface FoldSnapshot {
    * The function reads `rows` over all the pauses. Thus the rows must come from a value that does not change in the
    * write. When `rows` throws or a transaction fails, the old snapshot stays, and the promise rejects with that error. The
    * next write removes the rows of the stopped write. A `clear` before the swap stops the write, and the promise rejects.
-   * A second write in the write is an error.
+   * A second write of this object in the write is an error.
+   *
+   * A different object, connection or process can write or clear the snapshot in the write. Then the promise rejects at
+   * the next transaction, and the snapshot of that writer stays. When two writes in chunks start, the later one continues.
    */
   writeInChunks(key: FoldKey, mark: FoldMark, rows: Iterable<FoldRow>, options?: ChunkOptions): Promise<number>;
   /** This function removes the snapshot. A write in chunks in progress stops. */
@@ -162,6 +166,11 @@ export function foldSnapshot(db: SqlConnection): FoldSnapshot {
   const insertNext = db.prepare(`INSERT INTO ${NEXT} (n, part, value) VALUES (?, ?, ?)`);
   const insertMeta = db.prepare(`INSERT INTO ${META} (one, version, key, seq, id, count) VALUES (1, ?, ?, ?, ?, ?)`);
   const removeNext = db.prepare(`DELETE FROM ${NEXT} WHERE n IN (SELECT n FROM ${NEXT} ORDER BY n LIMIT ?)`);
+  const insertWriter = db.prepare(`INSERT INTO ${NEXT} (n, part, value) VALUES (0, lower(hex(randomblob(16))), '') RETURNING part`);
+  const writer = db.prepare(`SELECT part FROM ${NEXT} WHERE n = 0`);
+  const removeWriter = db.prepare(`DELETE FROM ${NEXT} WHERE n = 0`);
+  // This function gives the id of the write in chunks that the file has in progress.
+  const writerId = (): string | undefined => (writer.get() as { readonly part: string } | undefined)?.part;
   const remove = (): void => {
     db.exec(`DELETE FROM ${ROWS}`);
     db.exec(`DELETE FROM ${NEXT}`);
@@ -176,10 +185,11 @@ export function foldSnapshot(db: SqlConnection): FoldSnapshot {
   let writing: { cleared: boolean } | undefined;
 
   // This function empties the table of the next rows, at most `size` rows in each transaction, with a pause after each.
-  const emptyNext = async (size: number, pause: () => Promise<void>, check: () => void): Promise<void> => {
+  // It stops when `ended` gives true.
+  const emptyNext = async (size: number, pause: () => Promise<void>, check: () => void, ended: () => boolean): Promise<void> => {
     for (;;) {
       check();
-      const removed = transaction(db, () => Number(removeNext.run(size).changes));
+      const removed = transaction(db, () => (ended() ? 0 : Number(removeNext.run(size).changes)));
       if (removed === 0) return;
       await pause();
     }
@@ -250,11 +260,17 @@ export function foldSnapshot(db: SqlConnection): FoldSnapshot {
       let finished = false;
       try {
         // The rows of a stopped write go first. Thus the new rows have the positions 1 to `count`.
-        await emptyNext(size, pause, check);
+        await emptyNext(size, pause, check, () => false);
         let count = 0;
+        let id: string | undefined;
+        const checkWriter = (): void => {
+          if (writerId() !== id) throw new Error("A different writer changed the snapshot in the write, thus the write stopped.");
+        };
         while (!finished) {
           check();
           transaction(db, () => {
+            checkWriter();
+            id ??= (insertWriter.get() as { readonly part: string }).part;
             let used = 0;
             for (let taken = 0; taken < size && used < chars; taken += 1) {
               const step = iterator.next();
@@ -272,6 +288,8 @@ export function foldSnapshot(db: SqlConnection): FoldSnapshot {
         check();
         // A rename changes only the schema, thus the swap is short for each size of the snapshot.
         transaction(db, () => {
+          checkWriter();
+          removeWriter.run();
           db.exec(`ALTER TABLE ${ROWS} RENAME TO ${SWAP}`);
           db.exec(`ALTER TABLE ${NEXT} RENAME TO ${ROWS}`);
           db.exec(`ALTER TABLE ${SWAP} RENAME TO ${NEXT}`);
@@ -279,7 +297,13 @@ export function foldSnapshot(db: SqlConnection): FoldSnapshot {
           insertMeta.run(key.version, key.key, mark.seq, mark.id, count);
         });
         // The new snapshot is in place. A clear from here on removes it, and the end of the write has nothing to stop.
-        await emptyNext(size, pause, () => undefined);
+        // The rows of the next write in chunks of a different writer stay.
+        await emptyNext(
+          size,
+          pause,
+          () => undefined,
+          () => writerId() !== undefined,
+        );
         return count;
       } finally {
         if (!finished) iterator.return?.();

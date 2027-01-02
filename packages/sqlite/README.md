@@ -134,6 +134,27 @@ migrate(db, steps); // { from: 0, to: 2 }
 - With `newer: "keep"`, the function does no step on a newer file and keeps its version. Use it only when each step adds tables or columns.
 - Do not change a step that a file can have. Add a new step.
 
+SQLite cannot change each part of a table, for example its `CHECK`. Then a step makes a new table, copies the rows, drops the old table and renames the new one. Use the form with `foreignKeys: "off"` when other tables refer to that table:
+
+```ts
+import type { MigrationStep } from "@mark1russell7/sqlite";
+
+const steps: MigrationStep[] = [
+  "CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT); CREATE TABLE notes (id TEXT PRIMARY KEY, folder TEXT REFERENCES folders (id) ON DELETE CASCADE)",
+  {
+    foreignKeys: "off",
+    run: `CREATE TABLE folders_new (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+          INSERT INTO folders_new SELECT id, name FROM folders;
+          DROP TABLE folders;
+          ALTER TABLE folders_new RENAME TO folders;`,
+  },
+];
+```
+
+- In a plain step, `DROP TABLE folders` does the `ON DELETE` action of each child table. Here it deletes each note, with no error. `PRAGMA foreign_keys` has no effect in the transaction of a step.
+- `migrate` sets the foreign keys off before the transaction of such a step, and sets the earlier value again after it.
+- Before the commit, `migrate` looks for rows that break a foreign key. Such a row rolls the step back, and the function throws.
+
 ### A version for each part of a file
 
 A library and the app can keep their tables in one file. Each part then has its own list of steps and its own version. The option `part` names the part.
@@ -190,6 +211,7 @@ if (rebuilt) reindex(db);
 - With `foreign_keys` on, the checks of the foreign keys wait for the end of the transaction. Thus the order of `tables` is free.
 - In a transaction in progress, the checks of the remaining work of that transaction wait for its commit too.
 - A row out of the projection that refers to a row of the projection stops the commit, because a rebuild removes that row.
+- A table out of the part must not refer to the part with `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT`. A rebuild of such a part throws before it changes a row.
 
 ## Transactions
 
@@ -512,6 +534,7 @@ await snapshot.writeInChunks(key, { seq: last.seq, id: last.event.id }, rowsOf(s
 - `write` replaces the snapshot in one transaction. When the rows throw, the old snapshot stays.
 - `writeInChunks` replaces the snapshot in many short transactions, with a pause between two of them. Thus a large snapshot does not stop the event loop for the time of the whole write.
 - `writeInChunks` puts the new rows in a second table. One short transaction then swaps the two tables and changes the meta row. A read before the swap gives the old snapshot.
+- When a different object, connection or process writes or clears the snapshot in the write, `writeInChunks` rejects. The snapshot of that writer stays.
 - The rows of `writeInChunks` must come from a value that does not change in the write, because the write reads them over all its pauses.
 - `writeInChunks` does a `PASSIVE` checkpoint after each transaction. Thus each checkpoint copies one transaction, and no commit copies the pages of many. The option `checkpoint: false` turns it off.
 - A stopped write leaves its rows in the second table, and the old snapshot stays. The next write removes them.

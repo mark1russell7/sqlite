@@ -55,6 +55,7 @@ type FoldSnapshotFile: .#FoldSnapshotFile
 type FolderCopy: .#FolderCopy
 type FolderOperation: .#FolderOperation
 type FolderTelemetry: .#FolderTelemetry
+ForeignKeysOffStep: .#ForeignKeysOffStep
 type Integrity: .#Integrity
 IntegrityError: .#IntegrityError
 type IntegrityOptions: .#IntegrityOptions
@@ -67,6 +68,7 @@ type MarkLog: .#MarkLog
 type MigrateOptions: .#MigrateOptions
 type Migrated: .#Migrated
 Migration: .#Migration
+MigrationStep: .#MigrationStep
 NOOP_CHECKPOINT_SQLITE: .#NOOP_CHECKPOINT_SQLITE
 type Nested: .#Nested
 type Newer: .#Newer
@@ -201,12 +203,14 @@ type FoldKey: .#FoldKey
 type FoldMark: .#FoldMark
 type FoldRow: .#FoldRow
 type FoldSnapshot: .#FoldSnapshot
+type ForeignKeysOffStep: ./portable#ForeignKeysOffStep
 type LogEntry: .#LogEntry
 type LogRecord: .#LogRecord
 type MarkLog: .#MarkLog
 type MigrateOptions: .#MigrateOptions
 type Migrated: .#Migrated
 type Migration: ./portable#Migration
+type MigrationStep: ./portable#MigrationStep
 type Nested: .#Nested
 type Newer: .#Newer
 type OperationFacts: .#OperationFacts
@@ -643,6 +647,9 @@ export interface FolderTelemetry {
   file?(operation: FolderOperation, work: () => FileCopy): FileCopy;
 }
 
+### .#ForeignKeysOffStep
+export type ForeignKeysOffStep<D extends SqlConnection = DatabaseSync> = ForeignKeysOffStep$1<D>;
+
 ### .#Integrity
 export interface Integrity {
   readonly ok: boolean;
@@ -732,6 +739,9 @@ export interface Migrated {
 
 ### .#Migration
 export type Migration<D extends SqlConnection = DatabaseSync> = Migration$1<D>;
+
+### .#MigrationStep
+export type MigrationStep<D extends SqlConnection = DatabaseSync> = MigrationStep$1<D>;
 
 ### .#NOOP_CHECKPOINT_SQLITE
 export declare const NOOP_CHECKPOINT_SQLITE = "3.51.0";
@@ -1191,7 +1201,7 @@ export declare function hasNoopCheckpoint(db: VersionDatabase): boolean;
 export declare function listRecoveries(path: string, options?: Pick<QuarantineOptions, "folder">): readonly RecoveryEntry[];
 
 ### .#migrate
-export declare function migrate<D extends SqlConnection>(db: D, migrations: readonly Migration<D>[], options?: MigrateOptions): Migrated;
+export declare function migrate<D extends SqlConnection>(db: D, migrations: readonly MigrationStep<D>[], options?: MigrateOptions): Migrated;
 
 ### .#openCheckedEventLog
 export declare function openCheckedEventLog<E extends LogRecord>(path: string, parse: Parse<E>, options: UncheckedEventLogOptions<E>): UncheckedEventLog<E>;
@@ -1295,8 +1305,17 @@ export declare function folderTelemetry(options?: FolderTelemetryOptions): Folde
 ### ./otel#sqliteTrace
 export declare function sqliteTrace(options?: SqliteTraceOptions): SqlTrace;
 
+### ./portable#ForeignKeysOffStep
+export interface ForeignKeysOffStep<D extends SqlConnection = SqlConnection> {
+  readonly foreignKeys: "off";
+  readonly run: Migration<D>;
+}
+
 ### ./portable#Migration
 export type Migration<D extends SqlConnection = SqlConnection> = string | ((db: D) => void);
+
+### ./portable#MigrationStep
+export type MigrationStep<D extends SqlConnection = SqlConnection> = Migration<D> | ForeignKeysOffStep<D>;
 
 ### ./portable#ProjectionOptions
 export interface ProjectionOptions<D extends SqlConnection = SqlConnection> {

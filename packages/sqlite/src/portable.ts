@@ -17,7 +17,9 @@ export {
   type ColumnDefinitions,
   type MigrateOptions,
   type Migrated,
+  type ForeignKeysOffStep,
   type Migration,
+  type MigrationStep,
   type Newer,
 } from "./migrate.ts";
 export { ensureProjection, type Projected, type ProjectionOptions } from "./projection.ts";
